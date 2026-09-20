@@ -1,12 +1,7 @@
-import {PageHeader} from "@/widgets/app-layout";
+import {ChatView} from "@/shared/ui/chat";
 
-export default function () {
-    return (
-        <>
-            <PageHeader title="hello"/>
-            <div>
-                chat-set
-            </div>
-        </>
-    )
+export default function ChatDetailPage() {
+    const {id} = useParams<"id">();
+
+    return <ChatView session={id}/>
 }

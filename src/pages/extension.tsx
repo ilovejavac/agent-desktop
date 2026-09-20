@@ -24,7 +24,7 @@ export default function LibraryView() {
         <>
             <NavSlot>
                 {/* 放什么完全由这个文件决定：链接、搜索框、分组、折叠都可以 */}
-                <nav className="flex flex-col gap-1">
+                <nav className="flex flex-col gap-2">
                     {sectionNavItems.map((item) => <NavigateBar key={item.to} {...item} variant="sub"/>)}
                 </nav>
             </NavSlot>
