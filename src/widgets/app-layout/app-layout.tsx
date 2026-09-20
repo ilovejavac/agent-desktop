@@ -1,9 +1,9 @@
-import { LayoutSlotProvider } from "./slots.tsx";
+import { NavSlotProvider } from "./slots.tsx";
 import { Sidebar } from "./sidebar";
 
 export function AppLayout() {
   return (
-    <LayoutSlotProvider>
+    <NavSlotProvider>
       <div className="flex h-screen bg-gray-100">
         <Sidebar />
 
@@ -12,6 +12,6 @@ export function AppLayout() {
           <Outlet />
         </section>
       </div>
-    </LayoutSlotProvider>
+    </NavSlotProvider>
   );
 }

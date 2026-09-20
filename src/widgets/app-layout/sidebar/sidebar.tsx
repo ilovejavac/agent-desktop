@@ -1,6 +1,6 @@
 import {navItems} from "./navigation.config.ts";
 import {NavigateBar} from "./navigation.tsx";
-import {SlotTarget} from "../slots.tsx";
+import {NavTarget} from "../slots.tsx";
 import {Divider} from "@/shared/ui/divider";
 
 export function Sidebar() {
@@ -14,7 +14,7 @@ export function Sidebar() {
 
             <Divider/>
 
-            <SlotTarget name="subNav"/>
+            <NavTarget/>
         </aside>
     );
 }

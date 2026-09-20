@@ -2,48 +2,46 @@ import { type ReactNode, createContext, useCallback, useContext, useState } from
 import { createPortal } from "react-dom";
 
 /**
- * Named slots let a route-owned page render JSX into a fixed AppLayout target.
+ * The nav slot lets a section layout route render JSX into the AppLayout sidebar.
+ * There is exactly one slot (the sidebar target), so it is not named.
  * The provider/target/portal mechanism is intentionally kept separate from layout composition.
  */
-type Register = (name: string, el: HTMLElement | null) => void;
+type Register = (el: HTMLElement | null) => void;
 
 const RegisterContext = createContext<Register | null>(null);
-const SlotsContext = createContext<Record<string, HTMLElement | null>>({});
+const TargetContext = createContext<HTMLElement | null>(null);
 
-export function LayoutSlotProvider({ children }: { children: ReactNode }) {
-  const [slots, setSlots] = useState<Record<string, HTMLElement | null>>({});
+export function NavSlotProvider({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<HTMLElement | null>(null);
 
-  const register = useCallback<Register>((name, el) => {
+  const register = useCallback<Register>((el) => {
     // 同一个节点不重复 setState，否则 ref 回调会引发无限重渲染。
-    setSlots((prev) => (prev[name] === el ? prev : { ...prev, [name]: el }));
+    setTarget((prev) => (prev === el ? prev : el));
   }, []);
 
   return (
     <RegisterContext.Provider value={register}>
-      <SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
+      <TargetContext.Provider value={target}>{children}</TargetContext.Provider>
     </RegisterContext.Provider>
   );
 }
 
-/** 外壳里的挂载点：没有内容时高度为 0，不占布局。 */
-export function SlotTarget({ name, className }: { name: string; className?: string }) {
+/** 侧边栏导航槽位的挂载点：没有内容时高度为 0，不占布局。 */
+export function NavTarget({ className }: { className?: string }) {
   const register = useContext(RegisterContext);
-  const ref = useCallback(
-    (el: HTMLDivElement | null) => register?.(name, el),
-    [register, name],
-  );
 
-  return <div ref={ref} data-slot={name} className={className} />;
+  return <div ref={register} data-slot="nav" className={className} />;
 }
 
-export function LayoutSlot({ name, children }: { name: string; children: ReactNode }) {
+/** 页面里的内容源：把 children 投递到 NavTarget 上。 */
+export function NavSlot({ children }: { children: ReactNode }) {
   const register = useContext(RegisterContext);
-  const slots = useContext(SlotsContext);
+  const target = useContext(TargetContext);
 
   // 不在 AppLayout 里（如 /login 这类独立页面）：就地渲染，避免内容静默消失。
   if (!register) return <>{children}</>;
   // 挂载点这一帧还没注册好，下一帧就有。
-  if (!slots[name]) return null;
+  if (!target) return null;
 
-  return createPortal(children, slots[name]);
+  return createPortal(children, target);
 }
