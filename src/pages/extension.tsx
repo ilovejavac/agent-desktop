@@ -1,0 +1,34 @@
+import {LayoutSlot, NavigateBar} from "@/widgets/app-layout";
+import type {NavItem} from "@/widgets/app-layout";
+
+/**
+ * 图书馆分区的布局（src/pages/extension.tsx）。
+ *
+ * 文件树：src/pages/extension.tsx + src/pages/extension/** → 嵌套路由，
+ * 父路由 component 就是本文件，子页面渲染在下面的 <Outlet /> 里。
+ *
+ * 这里只做「外壳管不到、但整个分区共享」的事：
+ * 把二级导航投递到 AppLayout 左栏（<Outlet /> 之外的位置，页面内容改不到）。
+ * header 不在这里 —— 每个页面自己的 header 由页面自己在 <Outlet /> 里渲染。
+ */
+const subNavItems: NavItem[] = [
+    {to: "/extension", label: "资料库", icon: "i-hugeicons-archive-01"},
+    {to: "/extension/plugins", label: " 插件", icon: "i-hugeicons-plug-socket"},
+    {to: "/extension/skills", label: "Skill", icon: "i-hugeicons-wrench-01"},
+    {to: "/extension/connects", label: "连接器", icon: "i-hugeicons-flow-connection"},
+];
+
+export default function LibraryLayout() {
+    return (
+        <>
+            <LayoutSlot name="subNav">
+                {/* 放什么完全由这个文件决定：链接、搜索框、分组、折叠都可以 */}
+                <nav className="flex flex-col gap-1">
+                    {subNavItems.map((item) => <NavigateBar key={item.to} {...item} variant="sub"/>)}
+                </nav>
+            </LayoutSlot>
+
+            <Outlet/>
+        </>
+    );
+}
