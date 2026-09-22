@@ -1,4 +1,4 @@
-import {NavSlot, NavigateBar} from "@/widgets/app-layout";
+import {NavList, NavSlot} from "@/widgets/app-layout";
 import type {NavItem} from "@/widgets/app-layout";
 
 /**
@@ -23,9 +23,10 @@ export default function LibraryView() {
     return (
         <>
             <NavSlot>
-                {/* 放什么完全由这个文件决定：链接、搜索框、分组、折叠都可以 */}
-                <nav className="flex flex-col gap-2">
-                    {sectionNavItems.map((item) => <NavigateBar key={item.to} {...item} variant="sub"/>)}
+                {/* 放什么完全由这个文件决定：链接、搜索框、分组、折叠都可以。
+                    用 <NavList /> 的话，整组共享一块跟着鼠标走的高亮底色 */}
+                <nav>
+                    <NavList items={sectionNavItems} variant="sub" className="gap-2"/>
                 </nav>
             </NavSlot>
 

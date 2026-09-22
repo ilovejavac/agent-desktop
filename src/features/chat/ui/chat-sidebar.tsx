@@ -1,4 +1,4 @@
-import {NavigateBar, type NavItem, NavSlot} from "@/widgets/app-layout";
+import {NavList, type NavItem, NavSlot} from "@/widgets/app-layout";
 
 
 const sectionNavItems: NavItem[] = [
@@ -13,8 +13,9 @@ export function ChatSidebar() {
     return (
         <>
             <NavSlot>
-                <nav className="flex flex-col gap-2">
-                    {sectionNavItems.map((item) => <NavigateBar key={item.to} {...item} variant="sub"/>)}
+                {/* 二级导航和主导航一样整组共享一块移动高亮 */}
+                <nav>
+                    <NavList items={sectionNavItems} variant="sub" className="gap-2"/>
                 </nav>
             </NavSlot>
         </>

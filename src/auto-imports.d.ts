@@ -27,7 +27,6 @@ declare global {
   const dayjs: typeof import('dayjs').default
   const flushSync: typeof import('react-dom').flushSync
   const forwardRef: typeof import('react').forwardRef
-  const invoke: typeof import('@tauri-apps/api/core').invoke
   const isHotkeyPressed: typeof import('react-hotkeys-hook').isHotkeyPressed
   const lazy: typeof import('react').lazy
   const memo: typeof import('react').memo

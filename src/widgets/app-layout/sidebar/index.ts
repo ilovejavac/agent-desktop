@@ -1,2 +1,2 @@
 export { Sidebar } from "./sidebar.tsx";
-export { NavigateBar } from "./navigation.tsx";
+export { NavList, NavigateBar } from "./navigation.tsx";
