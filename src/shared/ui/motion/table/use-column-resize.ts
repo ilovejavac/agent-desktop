@@ -1,0 +1,85 @@
+// beUI registry · registry:components/motion/table/use-column-resize.ts · https://beui.dev/r/registry.json
+// 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
+// 相对上游的改写：
+//   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
+import { capturePointer, releasePointer } from "@/lib/touch.ts";
+import type { HeaderCellRefs, TableColumn } from "@/shared/ui/motion/table/types.ts";
+
+export function useColumnResize<T>({
+  orderedColumns,
+  thRefs,
+  minColumnWidth,
+  onColumnResize,
+}: {
+  orderedColumns: TableColumn<T>[];
+  thRefs: HeaderCellRefs;
+  minColumnWidth: number;
+  onColumnResize?: (key: string, width: number) => void;
+}) {
+  const resizeRef = useRef<{
+    key: string;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+  const [widths, setWidths] = useState<Record<string, number>>({});
+
+  const startResize = useCallback(
+    (key: string, e: ReactPointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      // Freeze every column to its current pixel width so resizing one only
+      // moves the trailing spacer, never the other columns.
+      const snapshot = { ...widths };
+      for (const column of orderedColumns) {
+        if (snapshot[column.key] == null) {
+          const measured = thRefs.current[column.key]?.getBoundingClientRect()
+            .width;
+          snapshot[column.key] = measured
+            ? Math.round(measured)
+            : minColumnWidth;
+        }
+      }
+      resizeRef.current = {
+        key,
+        startX: e.clientX,
+        startWidth: snapshot[key],
+      };
+      setWidths(snapshot);
+      capturePointer(e.currentTarget, e.pointerId);
+    },
+    [minColumnWidth, orderedColumns, thRefs, widths],
+  );
+
+  const moveResize = useCallback(
+    (e: ReactPointerEvent) => {
+      const state = resizeRef.current;
+      if (!state) return;
+      const width = Math.max(
+        minColumnWidth,
+        state.startWidth + (e.clientX - state.startX),
+      );
+      setWidths((prev) => ({ ...prev, [state.key]: width }));
+    },
+    [minColumnWidth],
+  );
+
+  const endResize = useCallback(
+    (e: ReactPointerEvent) => {
+      const state = resizeRef.current;
+      resizeRef.current = null;
+      releasePointer(e.currentTarget, e.pointerId);
+      if (state) {
+        onColumnResize?.(state.key, widths[state.key] ?? state.startWidth);
+      }
+    },
+    [onColumnResize, widths],
+  );
+
+  return { widths, startResize, moveResize, endResize };
+}

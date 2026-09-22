@@ -1,7 +1,12 @@
 import { presetWind4 } from "@unocss/preset-wind4";
 import { defineConfig, presetIcons, transformerDirectives, transformerVariantGroup } from "unocss";
+import { theme, variants } from "./uno.theme";
 
 export default defineConfig({
+  // 语义 token（背景/文字/边框/ring…）与 presetWind4 缺失的 pointer-* 变体，
+  // 都定义在 src/app/theme.ts；变量的值在 src/app/global.css。两处必须同时改。
+  theme,
+  variants,
   presets: [
     // Tailwind v4 compatible preset
     presetWind4(),

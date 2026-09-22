@@ -1,0 +1,3 @@
+{
+    "src/shared/ui/motion/shared-layout-bg.tsx": "用户手改过：删了 use client、并把 pillClassName/pillContainerClassName 从「叠加默认类」改成「提供即替换默认类」（当时 @/lib/utils 的 cn 不做冲突消解）。现在 @/lib/utils 已换成 registry 原版语义（clsx + twMerge），两处改动与上游等价，但保留本地版本、不被脚本覆盖。上游若更新此文件，`bun run beui:check` 会报告。"
+}

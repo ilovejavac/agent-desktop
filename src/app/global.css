@@ -5,6 +5,22 @@
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+
+    /* 侧栏本身不带背景，选出来的是 AppLayout 外层 bg-gray-100，这里把它记成 token，
+       换底色时 --nav-highlight 会自动跟着变。 */
+    --nav-surface: #f3f4f6;
+    /* 导航「选中 / 划过」高亮。
+
+       它必须是**实色**，不能用 5% 半透明黑：
+       - 半透明的移动高亮滑到选中行上，两块 5% 会叠成 ~10%，也就是「划过选中项变暗」；
+       - 而把高亮藏起来、或让选中行把底色让出去，又会让高亮「在滑过去途中突然消失」；
+       - 改成实色、且选中底色与移动高亮共用这一个 token，两边颜色完全相同：
+         滑过去看得见，落地时又完全重合，既不叠深也不用隐藏。
+
+       用 in srgb 而不是 in oklab：要和「5% 半透明黑叠在底色上」的结果完全相等
+       （实测都是 rgb(231,232,234)）。同样写 5%，oklab 是非线性感知空间，会算出更深的 227。
+       改 --nav-surface 时要一起确认这个色还成立。 */
+    --nav-highlight: color-mix(in srgb, #000 5%, var(--nav-surface));
 }
 
 * {
@@ -37,3 +53,116 @@ body {
 #root {
     min-height: 100vh;
 }
+
+/* =====================================================================
+   语义 token（shadcn 命名）—— vendored 的 beUI registry 组件依赖这套变量名
+   （src/shared/ui/{motion,agents,charts}/**、src/lib/**）。
+
+   两处要一起改，否则「类名在、CSS 是空的」且不报错：
+     1. 这里定义变量值（:root / .dark）；
+     2. uno.theme.ts 把变量接到 UnoCSS 的 utility 名上（bg-primary 等）。
+
+   `.dark` 由 class 驱动（UnoCSS presetWind4 默认 dark: 'class'），当前应用还没有
+   暗色开关，这一块先备着，dark: 变体与它配套。
+   ===================================================================== */
+:root {
+    --radius: 0.625rem;
+
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --destructive-foreground: oklch(0.985 0 0);
+    --success: oklch(0.6 0.14 155);
+    --warning: oklch(0.72 0.16 70);
+    --border: oklch(0.922 0 0);
+    /* registry 里用 `border-border-strong` / `var(--border-strong)` 的次要分隔线 */
+    --border-strong: oklch(0.84 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+
+    /* 代码面（agent-code / code-block / file-diff） */
+    --agent-code-light: oklch(0.98 0 0);
+    --agent-code-dark: oklch(0.22 0 0);
+
+    /* presetWind4 的 `font-<key>` 会生成 `font-family: var(--font-<key>)`，变量要宿主自己给。
+       本项目只有一套字体，所以 display 就是「继承」。 */
+    --font-display: inherit;
+
+    /* 侧栏类组件（ai-sidebar / animated-sidebar / animate-sidebar）读的宽度 token */
+    --sidebar-width: 16rem;
+    --sidebar-width-icon: 3rem;
+    --sidebar-width-mobile: 18rem;
+
+    /* `var(--color-x)` 与 Tailwind v4 的 `bg-(--color-x)` 简写都指向同一批值。
+       别名写在 :root 就够：CSS 变量的间接引用在使用处才求值，所以 .dark 改了
+       --primary 之后 --color-primary 自动跟着变。 */
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --color-border: var(--border);
+    --color-border-strong: var(--border-strong);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --destructive-foreground: oklch(0.985 0 0);
+    --success: oklch(0.7 0.14 155);
+    --warning: oklch(0.8 0.15 75);
+    --border: oklch(1 0 0 / 12%);
+    --border-strong: oklch(1 0 0 / 22%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --agent-code-light: oklch(0.26 0 0);
+    --agent-code-dark: oklch(0.145 0 0);
+
+    /* 导航高亮那条规则跟着底色走（见上面的说明）：暗色下用 5% 白。 */
+    --nav-surface: oklch(0.205 0 0);
+    --nav-highlight: color-mix(in srgb, #fff 5%, var(--nav-surface));
+}
+
+/* marquee 组件的 @keyframes 由 UnoCSS 生成（见 uno.theme.ts 的 theme.animation.keyframes），
+   不要再在这里手写一份。 */
+

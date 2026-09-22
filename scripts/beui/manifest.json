@@ -1,0 +1,1625 @@
+{
+  "registry": "https://beui.dev/r/registry.json",
+  "items": {
+    "action-swap-blur": {
+      "upstreamSha256": "211f9e0b623e48ee",
+      "files": [
+        {
+          "registryPath": "components/motion/action-swap-blur.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap-blur.tsx",
+          "sha256": "c842278642550494"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "action-swap-roll": {
+      "upstreamSha256": "7e9831a9d119457d",
+      "files": [
+        {
+          "registryPath": "components/motion/action-swap-roll.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap-roll.tsx",
+          "sha256": "2e024987871a21ff"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "agent-activity": {
+      "upstreamSha256": "ab3d1191de8ead56",
+      "files": [
+        {
+          "registryPath": "components/agents/agent-activity/index.tsx",
+          "repoPath": "src/shared/ui/agents/agent-activity/index.tsx",
+          "sha256": "bca2240ae9aea4dd"
+        },
+        {
+          "registryPath": "components/agents/agent-activity/activity-row.tsx",
+          "repoPath": "src/shared/ui/agents/agent-activity/activity-row.tsx",
+          "sha256": "f545ad31f84cc100"
+        },
+        {
+          "registryPath": "components/agents/agent-activity/types.ts",
+          "repoPath": "src/shared/ui/agents/agent-activity/types.ts",
+          "sha256": "f44802a20ef76bf9"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "components/agents/loading-states/thinking-shimmer.tsx",
+          "repoPath": "src/shared/ui/agents/loading-states/thinking-shimmer.tsx",
+          "sha256": "4fc757c6e22336ff"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/text-shimmer.tsx",
+          "repoPath": "src/shared/ui/motion/text-shimmer.tsx",
+          "sha256": "042b7dcc808dc67d"
+        },
+        {
+          "registryPath": "lib/text-shimmer.ts",
+          "repoPath": "src/lib/text-shimmer.ts",
+          "sha256": "0efdba093546dc9d"
+        }
+      ]
+    },
+    "agent-progress": {
+      "upstreamSha256": "e1901cd02c213e95",
+      "files": [
+        {
+          "registryPath": "components/agents/loading-states/agent-progress.tsx",
+          "repoPath": "src/shared/ui/agents/loading-states/agent-progress.tsx",
+          "sha256": "467202ff91972f35"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "ai-sidebar": {
+      "upstreamSha256": "cd7186d59f9fec28",
+      "files": [
+        {
+          "registryPath": "components/agents/ai-sidebar.tsx",
+          "repoPath": "src/shared/ui/agents/ai-sidebar.tsx",
+          "sha256": "9fed4fea5993f139"
+        },
+        {
+          "registryPath": "components/motion/popover-morph.tsx",
+          "repoPath": "src/shared/ui/motion/popover-morph.tsx",
+          "sha256": "a0591ad3753a0dbc"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-touch-capable.ts",
+          "repoPath": "src/lib/hooks/use-touch-capable.ts",
+          "sha256": "61ddd4b305f2e574"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/popover-position.ts",
+          "repoPath": "src/shared/ui/motion/popover-position.ts",
+          "sha256": "9217b43b9225dabe"
+        }
+      ]
+    },
+    "animated-badge": {
+      "upstreamSha256": "0647ea2c8abd6062",
+      "files": [
+        {
+          "registryPath": "components/motion/animated-badge.tsx",
+          "repoPath": "src/shared/ui/motion/animated-badge.tsx",
+          "sha256": "acc67f8f557a6c6a"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "animated-number": {
+      "upstreamSha256": "a6d86fcf8f91412a",
+      "files": [
+        {
+          "registryPath": "components/motion/animated-number.tsx",
+          "repoPath": "src/shared/ui/motion/animated-number.tsx",
+          "sha256": "6d26dccba1e4b64f"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "approval-card": {
+      "upstreamSha256": "83a637e8e40b98ca",
+      "files": [
+        {
+          "registryPath": "components/agents/approval-card/index.tsx",
+          "repoPath": "src/shared/ui/agents/approval-card/index.tsx",
+          "sha256": "3d16146e4b90bd4a"
+        },
+        {
+          "registryPath": "components/agents/approval-card/types.ts",
+          "repoPath": "src/shared/ui/agents/approval-card/types.ts",
+          "sha256": "21b990658abeee02"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "components/motion/action-swap-roll.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap-roll.tsx",
+          "sha256": "2e024987871a21ff"
+        },
+        {
+          "registryPath": "components/motion/button/index.tsx",
+          "repoPath": "src/shared/ui/motion/button/index.tsx",
+          "sha256": "335e56ce7ff47036"
+        },
+        {
+          "registryPath": "components/motion/checkbox.tsx",
+          "repoPath": "src/shared/ui/motion/checkbox.tsx",
+          "sha256": "c2fdb7eb802c5f00"
+        },
+        {
+          "registryPath": "components/motion/input.tsx",
+          "repoPath": "src/shared/ui/motion/input.tsx",
+          "sha256": "a30e12246b19d34b"
+        },
+        {
+          "registryPath": "components/motion/radio.tsx",
+          "repoPath": "src/shared/ui/motion/radio.tsx",
+          "sha256": "c5e74357462caf8e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "components/motion/button/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/button/magnetic.tsx",
+          "sha256": "3d3e1c0971e38f5f"
+        },
+        {
+          "registryPath": "components/motion/button/metallic.tsx",
+          "repoPath": "src/shared/ui/motion/button/metallic.tsx",
+          "sha256": "87a78d51a097632b"
+        },
+        {
+          "registryPath": "components/motion/button/stateful.tsx",
+          "repoPath": "src/shared/ui/motion/button/stateful.tsx",
+          "sha256": "07da34fa934d1b3e"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "components/motion/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/magnetic.tsx",
+          "sha256": "32f5f812c7055343"
+        }
+      ]
+    },
+    "bottom-sheet": {
+      "upstreamSha256": "bf53f80119083c00",
+      "files": [
+        {
+          "registryPath": "components/motion/bottom-sheet.tsx",
+          "repoPath": "src/shared/ui/motion/bottom-sheet.tsx",
+          "sha256": "d8785445057c2e40"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/presence-gate.tsx",
+          "repoPath": "src/lib/presence-gate.tsx",
+          "sha256": "4f0aff2594d2b197"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "bouncy-accordion": {
+      "upstreamSha256": "bee4f7e546db58ed",
+      "files": [
+        {
+          "registryPath": "components/motion/bouncy-accordion.tsx",
+          "repoPath": "src/shared/ui/motion/bouncy-accordion.tsx",
+          "sha256": "cc6912044e1ce8e8"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "button-base": {
+      "upstreamSha256": "28452dcb6a4eb5e8",
+      "files": [
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "button-magnetic": {
+      "upstreamSha256": "6b5c8c74c29018bd",
+      "files": [
+        {
+          "registryPath": "components/motion/button/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/button/magnetic.tsx",
+          "sha256": "3d3e1c0971e38f5f"
+        },
+        {
+          "registryPath": "components/motion/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/magnetic.tsx",
+          "sha256": "32f5f812c7055343"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "button-metallic": {
+      "upstreamSha256": "545df7a49129185b",
+      "files": [
+        {
+          "registryPath": "components/motion/button/metallic.tsx",
+          "repoPath": "src/shared/ui/motion/button/metallic.tsx",
+          "sha256": "87a78d51a097632b"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        }
+      ]
+    },
+    "button-stateful": {
+      "upstreamSha256": "69b7cca83e2d590a",
+      "files": [
+        {
+          "registryPath": "components/motion/button/stateful.tsx",
+          "repoPath": "src/shared/ui/motion/button/stateful.tsx",
+          "sha256": "07da34fa934d1b3e"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "checkbox": {
+      "upstreamSha256": "2e40dad45b4fb818",
+      "files": [
+        {
+          "registryPath": "components/motion/checkbox.tsx",
+          "repoPath": "src/shared/ui/motion/checkbox.tsx",
+          "sha256": "c2fdb7eb802c5f00"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "citations": {
+      "upstreamSha256": "24a6846007760f4c",
+      "files": [
+        {
+          "registryPath": "components/agents/citations.tsx",
+          "repoPath": "src/shared/ui/agents/citations.tsx",
+          "sha256": "dc0fc94e0e050eda"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-favicon.ts",
+          "repoPath": "src/lib/hooks/use-favicon.ts",
+          "sha256": "f84c78e33d6f743d"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/favicon.ts",
+          "repoPath": "src/lib/favicon.ts",
+          "sha256": "fb930c8b6db95bb5"
+        }
+      ]
+    },
+    "code-block": {
+      "upstreamSha256": "440bc6d46add94f1",
+      "files": [
+        {
+          "registryPath": "components/agents/code-block.tsx",
+          "repoPath": "src/shared/ui/agents/code-block.tsx",
+          "sha256": "2bd28d6a36298583"
+        },
+        {
+          "registryPath": "components/agents/agent-code.tsx",
+          "repoPath": "src/shared/ui/agents/agent-code.tsx",
+          "sha256": "da4232faf59754e7"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "command-palette": {
+      "upstreamSha256": "c58fed6d7f19dd6e",
+      "files": [
+        {
+          "registryPath": "components/motion/command-palette.tsx",
+          "repoPath": "src/shared/ui/motion/command-palette.tsx",
+          "sha256": "e75aee8f911e3219"
+        },
+        {
+          "registryPath": "lib/command-search.ts",
+          "repoPath": "src/lib/command-search.ts",
+          "sha256": "1d423b7829c79fe6"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-on-open.ts",
+          "repoPath": "src/lib/hooks/use-on-open.ts",
+          "sha256": "989e4175cea24e94"
+        },
+        {
+          "registryPath": "lib/hooks/use-row-cursor.ts",
+          "repoPath": "src/lib/hooks/use-row-cursor.ts",
+          "sha256": "201156988180d053"
+        },
+        {
+          "registryPath": "lib/hooks/use-touch-capable.ts",
+          "repoPath": "src/lib/hooks/use-touch-capable.ts",
+          "sha256": "61ddd4b305f2e574"
+        },
+        {
+          "registryPath": "lib/presence-gate.tsx",
+          "repoPath": "src/lib/presence-gate.tsx",
+          "sha256": "4f0aff2594d2b197"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "dock": {
+      "upstreamSha256": "5e8c378a9ca865b1",
+      "files": [
+        {
+          "registryPath": "components/motion/dock.tsx",
+          "repoPath": "src/shared/ui/motion/dock.tsx",
+          "sha256": "ac4dff9548fa8d31"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "drawer": {
+      "upstreamSha256": "e4eaa7294ff9e883",
+      "files": [
+        {
+          "registryPath": "components/motion/drawer.tsx",
+          "repoPath": "src/shared/ui/motion/drawer.tsx",
+          "sha256": "1007bd5e17f22248"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/presence-gate.tsx",
+          "repoPath": "src/lib/presence-gate.tsx",
+          "sha256": "4f0aff2594d2b197"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "dynamic-island": {
+      "upstreamSha256": "84433e47da190f00",
+      "files": [
+        {
+          "registryPath": "components/motion/dynamic-island.tsx",
+          "repoPath": "src/shared/ui/motion/dynamic-island.tsx",
+          "sha256": "2a1b6b39f1e14cc3"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "feedback-widget": {
+      "upstreamSha256": "2dfee27d07022b57",
+      "files": [
+        {
+          "registryPath": "components/motion/feedback-widget.tsx",
+          "repoPath": "src/shared/ui/motion/feedback-widget.tsx",
+          "sha256": "d6d7c17d671fb6b0"
+        },
+        {
+          "registryPath": "components/motion/button/index.tsx",
+          "repoPath": "src/shared/ui/motion/button/index.tsx",
+          "sha256": "335e56ce7ff47036"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "components/motion/button/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/button/magnetic.tsx",
+          "sha256": "3d3e1c0971e38f5f"
+        },
+        {
+          "registryPath": "components/motion/button/metallic.tsx",
+          "repoPath": "src/shared/ui/motion/button/metallic.tsx",
+          "sha256": "87a78d51a097632b"
+        },
+        {
+          "registryPath": "components/motion/button/stateful.tsx",
+          "repoPath": "src/shared/ui/motion/button/stateful.tsx",
+          "sha256": "07da34fa934d1b3e"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "components/motion/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/magnetic.tsx",
+          "sha256": "32f5f812c7055343"
+        }
+      ]
+    },
+    "file-diff": {
+      "upstreamSha256": "d6d49a89e2793416",
+      "files": [
+        {
+          "registryPath": "components/agents/file-diff.tsx",
+          "repoPath": "src/shared/ui/agents/file-diff.tsx",
+          "sha256": "df064209daf77a38"
+        },
+        {
+          "registryPath": "components/agents/agent-code.tsx",
+          "repoPath": "src/shared/ui/agents/agent-code.tsx",
+          "sha256": "da4232faf59754e7"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "image-generation": {
+      "upstreamSha256": "1a6728b0a600a06d",
+      "files": [
+        {
+          "registryPath": "components/agents/image-generation.tsx",
+          "repoPath": "src/shared/ui/agents/image-generation.tsx",
+          "sha256": "23a1e2c2ab261c1d"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "input": {
+      "upstreamSha256": "fc1b4eca4fc3a910",
+      "files": [
+        {
+          "registryPath": "components/motion/input.tsx",
+          "repoPath": "src/shared/ui/motion/input.tsx",
+          "sha256": "a30e12246b19d34b"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "loader": {
+      "upstreamSha256": "0bd742a4322bfe65",
+      "files": [
+        {
+          "registryPath": "components/motion/loader.tsx",
+          "repoPath": "src/shared/ui/motion/loader.tsx",
+          "sha256": "099e9a4737a103b6"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "marquee": {
+      "upstreamSha256": "41f83bb7a912ac4f",
+      "files": [
+        {
+          "registryPath": "components/motion/marquee.tsx",
+          "repoPath": "src/shared/ui/motion/marquee.tsx",
+          "sha256": "706d40908c8ddaff"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "message": {
+      "upstreamSha256": "f999038f3bf055d7",
+      "files": [
+        {
+          "registryPath": "components/agents/message.tsx",
+          "repoPath": "src/shared/ui/agents/message.tsx",
+          "sha256": "d019c501b734cb49"
+        },
+        {
+          "registryPath": "components/agents/message-bubble.tsx",
+          "repoPath": "src/shared/ui/agents/message-bubble.tsx",
+          "sha256": "48de03a43511a75f"
+        },
+        {
+          "registryPath": "components/agents/message-context.tsx",
+          "repoPath": "src/shared/ui/agents/message-context.tsx",
+          "sha256": "4b52d25dd0ac5114"
+        },
+        {
+          "registryPath": "components/agents/message-scroller.tsx",
+          "repoPath": "src/shared/ui/agents/message-scroller.tsx",
+          "sha256": "b151077c51c82f51"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/preview-rail.tsx",
+          "repoPath": "src/shared/ui/motion/preview-rail.tsx",
+          "sha256": "0a8884a86eaf53dd"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "message-bubble": {
+      "upstreamSha256": "71ce6e4832f255bd",
+      "files": [
+        {
+          "registryPath": "components/agents/message-bubble.tsx",
+          "repoPath": "src/shared/ui/agents/message-bubble.tsx",
+          "sha256": "48de03a43511a75f"
+        },
+        {
+          "registryPath": "components/agents/message-context.tsx",
+          "repoPath": "src/shared/ui/agents/message-context.tsx",
+          "sha256": "4b52d25dd0ac5114"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "message-scroller": {
+      "upstreamSha256": "5280f0f59602a9ea",
+      "files": [
+        {
+          "registryPath": "components/agents/message-scroller.tsx",
+          "repoPath": "src/shared/ui/agents/message-scroller.tsx",
+          "sha256": "b151077c51c82f51"
+        },
+        {
+          "registryPath": "components/motion/preview-rail.tsx",
+          "repoPath": "src/shared/ui/motion/preview-rail.tsx",
+          "sha256": "0a8884a86eaf53dd"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "notification-stack": {
+      "upstreamSha256": "9436a154ff0db4aa",
+      "files": [
+        {
+          "registryPath": "components/motion/notification-stack.tsx",
+          "repoPath": "src/shared/ui/motion/notification-stack.tsx",
+          "sha256": "0abbc01b422b3bcb"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "popover": {
+      "upstreamSha256": "5c0c3f5141c136f1",
+      "files": [
+        {
+          "registryPath": "components/motion/popover.tsx",
+          "repoPath": "src/shared/ui/motion/popover.tsx",
+          "sha256": "096a4b721edc1bf4"
+        },
+        {
+          "registryPath": "components/motion/popover-position.ts",
+          "repoPath": "src/shared/ui/motion/popover-position.ts",
+          "sha256": "9217b43b9225dabe"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "popover-morph": {
+      "upstreamSha256": "ef214928d7b895fe",
+      "files": [
+        {
+          "registryPath": "components/motion/popover-morph.tsx",
+          "repoPath": "src/shared/ui/motion/popover-morph.tsx",
+          "sha256": "a0591ad3753a0dbc"
+        },
+        {
+          "registryPath": "components/motion/popover-position.ts",
+          "repoPath": "src/shared/ui/motion/popover-position.ts",
+          "sha256": "9217b43b9225dabe"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "preview-rail": {
+      "upstreamSha256": "19dbec0439e32abe",
+      "files": [
+        {
+          "registryPath": "components/motion/preview-rail.tsx",
+          "repoPath": "src/shared/ui/motion/preview-rail.tsx",
+          "sha256": "0a8884a86eaf53dd"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "prompt-input": {
+      "upstreamSha256": "c99e6947d99599d5",
+      "files": [
+        {
+          "registryPath": "components/agents/prompt-input.tsx",
+          "repoPath": "src/shared/ui/agents/prompt-input.tsx",
+          "sha256": "631d084946cd8437"
+        },
+        {
+          "registryPath": "components/motion/button/index.tsx",
+          "repoPath": "src/shared/ui/motion/button/index.tsx",
+          "sha256": "335e56ce7ff47036"
+        },
+        {
+          "registryPath": "components/motion/popover-morph.tsx",
+          "repoPath": "src/shared/ui/motion/popover-morph.tsx",
+          "sha256": "a0591ad3753a0dbc"
+        },
+        {
+          "registryPath": "components/motion/select.tsx",
+          "repoPath": "src/shared/ui/motion/select.tsx",
+          "sha256": "8ad0e0e3b836900c"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/button/base.tsx",
+          "repoPath": "src/shared/ui/motion/button/base.tsx",
+          "sha256": "3212e4035f2e5f6e"
+        },
+        {
+          "registryPath": "components/motion/button/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/button/magnetic.tsx",
+          "sha256": "3d3e1c0971e38f5f"
+        },
+        {
+          "registryPath": "components/motion/button/metallic.tsx",
+          "repoPath": "src/shared/ui/motion/button/metallic.tsx",
+          "sha256": "87a78d51a097632b"
+        },
+        {
+          "registryPath": "components/motion/button/stateful.tsx",
+          "repoPath": "src/shared/ui/motion/button/stateful.tsx",
+          "sha256": "07da34fa934d1b3e"
+        },
+        {
+          "registryPath": "components/motion/popover-position.ts",
+          "repoPath": "src/shared/ui/motion/popover-position.ts",
+          "sha256": "9217b43b9225dabe"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-capable.ts",
+          "repoPath": "src/lib/hooks/use-hover-capable.ts",
+          "sha256": "7081e9417d9ad12e"
+        },
+        {
+          "registryPath": "components/motion/magnetic.tsx",
+          "repoPath": "src/shared/ui/motion/magnetic.tsx",
+          "sha256": "32f5f812c7055343"
+        }
+      ]
+    },
+    "radio": {
+      "upstreamSha256": "df256c9e7236cb9d",
+      "files": [
+        {
+          "registryPath": "components/motion/radio.tsx",
+          "repoPath": "src/shared/ui/motion/radio.tsx",
+          "sha256": "c5e74357462caf8e"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "reasoning-text": {
+      "upstreamSha256": "9c013265f42e99fb",
+      "files": [
+        {
+          "registryPath": "components/agents/loading-states/reasoning-text.tsx",
+          "repoPath": "src/shared/ui/agents/loading-states/reasoning-text.tsx",
+          "sha256": "985f439209433a0b"
+        },
+        {
+          "registryPath": "components/motion/loader.tsx",
+          "repoPath": "src/shared/ui/motion/loader.tsx",
+          "sha256": "099e9a4737a103b6"
+        },
+        {
+          "registryPath": "components/motion/text-scramble.tsx",
+          "repoPath": "src/shared/ui/motion/text-scramble.tsx",
+          "sha256": "cdf3a2be32fcc8b5"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/text-shimmer.ts",
+          "repoPath": "src/lib/text-shimmer.ts",
+          "sha256": "0efdba093546dc9d"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "select": {
+      "upstreamSha256": "6c728098323f93c3",
+      "files": [
+        {
+          "registryPath": "components/motion/select.tsx",
+          "repoPath": "src/shared/ui/motion/select.tsx",
+          "sha256": "8ad0e0e3b836900c"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "shared-layout-bg": {
+      "upstreamSha256": "b61ea3ac09650b20",
+      "files": [
+        {
+          "registryPath": "components/motion/shared-layout-bg.tsx",
+          "repoPath": "src/shared/ui/motion/shared-layout-bg.tsx",
+          "sha256": "49e1ce6f1c21b664"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "streaming-response": {
+      "upstreamSha256": "b724fcfb78a5c34a",
+      "files": [
+        {
+          "registryPath": "components/agents/streaming-response.tsx",
+          "repoPath": "src/shared/ui/agents/streaming-response.tsx",
+          "sha256": "3155c866d6c26d5c"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "components/agents/citations.tsx",
+          "repoPath": "src/shared/ui/agents/citations.tsx",
+          "sha256": "dc0fc94e0e050eda"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/hooks/use-favicon.ts",
+          "repoPath": "src/lib/hooks/use-favicon.ts",
+          "sha256": "f84c78e33d6f743d"
+        },
+        {
+          "registryPath": "lib/favicon.ts",
+          "repoPath": "src/lib/favicon.ts",
+          "sha256": "fb930c8b6db95bb5"
+        }
+      ]
+    },
+    "switch": {
+      "upstreamSha256": "c378f97ae1390f90",
+      "files": [
+        {
+          "registryPath": "components/motion/switch.tsx",
+          "repoPath": "src/shared/ui/motion/switch.tsx",
+          "sha256": "bcbc688c7041440b"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "table": {
+      "upstreamSha256": "45f58d7dcb552887",
+      "files": [
+        {
+          "registryPath": "components/motion/table/index.tsx",
+          "repoPath": "src/shared/ui/motion/table/index.tsx",
+          "sha256": "e916edadcc7e705e"
+        },
+        {
+          "registryPath": "components/motion/table/editable-cell.tsx",
+          "repoPath": "src/shared/ui/motion/table/editable-cell.tsx",
+          "sha256": "833d17295a659c74"
+        },
+        {
+          "registryPath": "components/motion/table/row-handle.tsx",
+          "repoPath": "src/shared/ui/motion/table/row-handle.tsx",
+          "sha256": "fa32487e46bbb203"
+        },
+        {
+          "registryPath": "components/motion/table/skeleton-rows.tsx",
+          "repoPath": "src/shared/ui/motion/table/skeleton-rows.tsx",
+          "sha256": "4ad4f73644085bc8"
+        },
+        {
+          "registryPath": "components/motion/table/table-header.tsx",
+          "repoPath": "src/shared/ui/motion/table/table-header.tsx",
+          "sha256": "998f8279bbbfac36"
+        },
+        {
+          "registryPath": "components/motion/table/types.ts",
+          "repoPath": "src/shared/ui/motion/table/types.ts",
+          "sha256": "0db7066e3332dbd8"
+        },
+        {
+          "registryPath": "components/motion/table/use-column-reorder.ts",
+          "repoPath": "src/shared/ui/motion/table/use-column-reorder.ts",
+          "sha256": "8ac931d3413953d9"
+        },
+        {
+          "registryPath": "components/motion/table/use-column-resize.ts",
+          "repoPath": "src/shared/ui/motion/table/use-column-resize.ts",
+          "sha256": "2b2f53834fd35901"
+        },
+        {
+          "registryPath": "components/motion/table/use-column-sort.ts",
+          "repoPath": "src/shared/ui/motion/table/use-column-sort.ts",
+          "sha256": "7fbb083587f0b118"
+        },
+        {
+          "registryPath": "components/motion/table/use-row-selection.ts",
+          "repoPath": "src/shared/ui/motion/table/use-row-selection.ts",
+          "sha256": "d0ffe900266cdcdf"
+        },
+        {
+          "registryPath": "components/motion/table/utils.ts",
+          "repoPath": "src/shared/ui/motion/table/utils.ts",
+          "sha256": "41a5f9da5631db0b"
+        },
+        {
+          "registryPath": "components/motion/checkbox.tsx",
+          "repoPath": "src/shared/ui/motion/checkbox.tsx",
+          "sha256": "c2fdb7eb802c5f00"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/table/table-menu.tsx",
+          "repoPath": "src/shared/ui/motion/table/table-menu.tsx",
+          "sha256": "44e1a81ae4c89cfc"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    },
+    "tabs": {
+      "upstreamSha256": "486f271a0b4de568",
+      "files": [
+        {
+          "registryPath": "components/motion/tabs.tsx",
+          "repoPath": "src/shared/ui/motion/tabs.tsx",
+          "sha256": "9ee64933893bb681"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "text-scramble": {
+      "upstreamSha256": "d06602b2a43247b2",
+      "files": [
+        {
+          "registryPath": "components/motion/text-scramble.tsx",
+          "repoPath": "src/shared/ui/motion/text-scramble.tsx",
+          "sha256": "cdf3a2be32fcc8b5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "text-shimmer": {
+      "upstreamSha256": "db152544cfcaac81",
+      "files": [
+        {
+          "registryPath": "components/motion/text-shimmer.tsx",
+          "repoPath": "src/shared/ui/motion/text-shimmer.tsx",
+          "sha256": "042b7dcc808dc67d"
+        },
+        {
+          "registryPath": "lib/text-shimmer.ts",
+          "repoPath": "src/lib/text-shimmer.ts",
+          "sha256": "0efdba093546dc9d"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "thinking-shimmer": {
+      "upstreamSha256": "20fa8b7c0a7011fb",
+      "files": [
+        {
+          "registryPath": "components/agents/loading-states/thinking-shimmer.tsx",
+          "repoPath": "src/shared/ui/agents/loading-states/thinking-shimmer.tsx",
+          "sha256": "4fc757c6e22336ff"
+        },
+        {
+          "registryPath": "components/motion/text-shimmer.tsx",
+          "repoPath": "src/shared/ui/motion/text-shimmer.tsx",
+          "sha256": "042b7dcc808dc67d"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/text-shimmer.ts",
+          "repoPath": "src/lib/text-shimmer.ts",
+          "sha256": "0efdba093546dc9d"
+        }
+      ]
+    },
+    "todo-list": {
+      "upstreamSha256": "f247b5cc7c399e85",
+      "files": [
+        {
+          "registryPath": "components/agents/todo-list.tsx",
+          "repoPath": "src/shared/ui/agents/todo-list.tsx",
+          "sha256": "74a04ac51a214083"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "components/motion/action-swap-roll.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap-roll.tsx",
+          "sha256": "2e024987871a21ff"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        }
+      ]
+    },
+    "tool-approval": {
+      "upstreamSha256": "53cd1444b0c82b47",
+      "files": [
+        {
+          "registryPath": "components/agents/tool-approval.tsx",
+          "repoPath": "src/shared/ui/agents/tool-approval.tsx",
+          "sha256": "e2375cc2793c3248"
+        },
+        {
+          "registryPath": "components/agents/agent-code.tsx",
+          "repoPath": "src/shared/ui/agents/agent-code.tsx",
+          "sha256": "da4232faf59754e7"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        }
+      ]
+    },
+    "tool-result": {
+      "upstreamSha256": "1db43c70bffd9202",
+      "files": [
+        {
+          "registryPath": "components/agents/tool-result.tsx",
+          "repoPath": "src/shared/ui/agents/tool-result.tsx",
+          "sha256": "b18d3f172046189d"
+        },
+        {
+          "registryPath": "components/agents/agent-code.tsx",
+          "repoPath": "src/shared/ui/agents/agent-code.tsx",
+          "sha256": "da4232faf59754e7"
+        },
+        {
+          "registryPath": "components/agents/agent-disclosure.tsx",
+          "repoPath": "src/shared/ui/agents/agent-disclosure.tsx",
+          "sha256": "00ba3417f934b2c2"
+        },
+        {
+          "registryPath": "components/motion/action-swap-roll.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap-roll.tsx",
+          "sha256": "2e024987871a21ff"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "components/motion/action-swap.tsx",
+          "repoPath": "src/shared/ui/motion/action-swap.tsx",
+          "sha256": "d411bdc261d1c3c2"
+        }
+      ]
+    },
+    "tooltip": {
+      "upstreamSha256": "b4b154e9a3b5e5c2",
+      "files": [
+        {
+          "registryPath": "components/motion/tooltip.tsx",
+          "repoPath": "src/shared/ui/motion/tooltip.tsx",
+          "sha256": "d99d0985c46c96da"
+        },
+        {
+          "registryPath": "components/motion/tooltip-surface.tsx",
+          "repoPath": "src/shared/ui/motion/tooltip-surface.tsx",
+          "sha256": "a05f94143b1173d8"
+        },
+        {
+          "registryPath": "lib/hooks/use-dismiss.ts",
+          "repoPath": "src/lib/hooks/use-dismiss.ts",
+          "sha256": "cafb74c4bbf00b6b"
+        },
+        {
+          "registryPath": "lib/hooks/use-hover-gesture.ts",
+          "repoPath": "src/lib/hooks/use-hover-gesture.ts",
+          "sha256": "aad0fa89525aca03"
+        },
+        {
+          "registryPath": "lib/hooks/use-tap-gesture.ts",
+          "repoPath": "src/lib/hooks/use-tap-gesture.ts",
+          "sha256": "8784b42f72997012"
+        },
+        {
+          "registryPath": "lib/utils.ts",
+          "repoPath": "src/lib/utils.ts",
+          "sha256": "e6b0924fd1993576"
+        },
+        {
+          "registryPath": "lib/ease.ts",
+          "repoPath": "src/lib/ease.ts",
+          "sha256": "a580d72135efddd5"
+        },
+        {
+          "registryPath": "lib/touch.ts",
+          "repoPath": "src/lib/touch.ts",
+          "sha256": "fa6857125b6412b2"
+        }
+      ]
+    }
+  }
+}
