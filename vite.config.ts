@@ -6,15 +6,29 @@ import AutoImport from "unplugin-auto-import/vite";
 import Pages from "vite-plugin-pages";
 import { defineConfig } from "vite";
 
-const host = process.env.TAURI_DEV_HOST;
+/**
+ * 渲染层（纯 web）的构建/开发配置。
+ *
+ * 桌面壳（electron/）不在这里打包 —— 它由 scripts/electron/*.ts 用 esbuild 单独产出到 dist-electron/，
+ * 所以 `bun run dev` 只起一个 web dev server，可以纯粹当浏览器前端预览用。
+ *
+ * ⚠️ 端口改动要同步 scripts/electron/shared.ts 里的 DEV_SERVER_PORT（那个文件也读同一个环境变量）。
+ */
+const DEV_SERVER_PORT = Number(process.env.DEV_SERVER_PORT ?? 1520);
 
 // https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig(({ command }) => ({
+  // 打包后用相对路径：electron 从 file://.../app.asar/dist/index.html 加载，
+  // 默认的绝对路径 "/assets/..." 会指向 file:///assets/... 直接白屏。
+  // dev server 保持绝对路径：相对路径在深层路由刷新时会把 ./src/main.tsx
+  // 解析成 /extension/src/main.tsx 而 404。
+  // （真要单独部署到 web 子路径，用 `vite build --base=/xxx/` 覆盖即可。）
+  base: command === "build" ? "./" : "/",
   plugins: [
     react(),
     // UnoCSS: config lives in `uno.config.ts`
     UnoCSS(),
-    // Auto import: no need to write imports for react / react-router-dom / useHotkeys / invoke
+    // Auto import: no need to write imports for react / react-router-dom / useHotkeys
     AutoImport({
       imports: [
         "react",
@@ -27,9 +41,6 @@ export default defineConfig(() => ({
             "useRecordHotkeys",
             "isHotkeyPressed",
           ],
-        },
-        {
-          "@tauri-apps/api/core": ["invoke"],
         },
         {
           // Motion（原 framer-motion）：motion.div / <AnimatePresence> / <MotionConfig>
@@ -57,25 +68,13 @@ export default defineConfig(() => ({
     },
   },
 
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent Vite from obscuring rust errors
-  clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1520,
+    port: DEV_SERVER_PORT,
+    // 桌面壳按固定地址加载页面，端口被占用时要直接失败而不是悄悄换一个
     strictPort: true,
-    host: host || false,
-    hmr: host
-      ? {
-          protocol: "ws",
-          host,
-          port: 1521,
-        }
-      : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 桌面壳的产物与打包目录不属于渲染层源码，不触发 HMR
+      ignored: ["**/dist-electron/**", "**/release/**"],
     },
   },
 }));

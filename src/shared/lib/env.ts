@@ -4,8 +4,8 @@
  * 优先级：
  *   1. 运行时覆盖（localStorage）—— 已打包的桌面端要临时指向测试服时，不用重新打包
  *   2. 构建时注入的 VITE_API_BASE_URL
- *      - .env.development  → bun run dev / bun run tauri dev
- *      - .env.production   → bun run build / bun run tauri build
+ *      - .env.development  → bun run dev / bun run dev:electron
+ *      - .env.production   → bun run build / bun run build:electron
  */
 const STORAGE_KEY = "wali.apiBaseUrl";
 

@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# electron 主进程产物 / electron-builder 安装包输出
+dist-electron
+release
+
+# tsc 增量构建信息（tsconfig.node.json 是 composite 工程时会生成）
+*.tsbuildinfo
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
