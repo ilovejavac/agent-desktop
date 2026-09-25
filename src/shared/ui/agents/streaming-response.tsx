@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   type CitationItem,
   CitationList,
@@ -63,11 +64,14 @@ export interface StreamingResponseProps {
 function ResponseAction({
   label,
   active = false,
+  toggleable = false,
   onClick,
   children,
 }: {
   label: string;
   active?: boolean;
+  /** 只有点赞/点踩有「选中」语义，其余按钮不该带 aria-pressed。 */
+  toggleable?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -78,7 +82,7 @@ function ResponseAction({
       type="button"
       aria-label={label}
       title={label}
-      aria-pressed={label === "Helpful" || label === "Not helpful" ? active : undefined}
+      aria-pressed={toggleable ? active : undefined}
       onClick={onClick}
       whileTap={reduce ? undefined : { scale: 0.9 }}
       transition={SPRING_PRESS}
@@ -112,6 +116,7 @@ export function StreamingResponse({
   contentClassName,
   actionsClassName,
 }: StreamingResponseProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const [copied, setCopied] = useState(false);
@@ -190,7 +195,11 @@ export function StreamingResponse({
             <div className={cn("flex items-center gap-0.5", actionsClassName)}>
               {canCopy ? (
                 <ResponseAction
-                  label={copied ? "Copied" : "Copy response"}
+                  label={
+                    copied
+                      ? t("beui.streamingResponse.copied")
+                      : t("beui.streamingResponse.copy")
+                  }
                   onClick={handleCopy}
                 >
                   {copied ? (
@@ -201,21 +210,23 @@ export function StreamingResponse({
                 </ResponseAction>
               ) : null}
               {onRetry ? (
-                <ResponseAction label="Retry response" onClick={onRetry}>
+                <ResponseAction label={t("beui.streamingResponse.retry")} onClick={onRetry}>
                   <RotateCcw className="size-3.5" />
                 </ResponseAction>
               ) : null}
               {complete ? (
                 <>
                   <ResponseAction
-                    label="Helpful"
+                    label={t("beui.streamingResponse.helpful")}
+                    toggleable
                     active={currentFeedback === "up"}
                     onClick={() => setFeedback("up")}
                   >
                     <ThumbsUp className="size-3.5" />
                   </ResponseAction>
                   <ResponseAction
-                    label="Not helpful"
+                    label={t("beui.streamingResponse.notHelpful")}
+                    toggleable
                     active={currentFeedback === "down"}
                     onClick={() => setFeedback("down")}
                   >

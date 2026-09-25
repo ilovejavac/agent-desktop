@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import {
   Ban,
   Braces,
@@ -27,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AgentCode,
   type AgentCodeLanguage,
@@ -65,11 +67,11 @@ export interface ToolResultOutputProps {
   className?: string;
 }
 
-function getStatusLabel(status: ToolResultStatus) {
-  if (status === "running") return "Running";
-  if (status === "success") return "Completed";
-  if (status === "error") return "Failed";
-  return "Cancelled";
+function getStatusLabel(status: ToolResultStatus, t: TFunction) {
+  if (status === "running") return t("beui.toolResult.status.running");
+  if (status === "success") return t("beui.toolResult.status.success");
+  if (status === "error") return t("beui.toolResult.status.error");
+  return t("beui.toolResult.status.cancelled");
 }
 
 function getSwapKey(value: ReactNode, fallback: string) {
@@ -174,6 +176,7 @@ export function ToolResult({
   className,
   contentClassName,
 }: ToolResultProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
@@ -189,7 +192,7 @@ export function ToolResult({
   const titleKey = getSwapKey(title, status);
   const metaKey = getSwapKey(meta, `${status}-meta`);
   const toolKey = getSwapKey(tool, `${status}-tool`);
-  const statusLabel = getStatusLabel(status);
+  const statusLabel = getStatusLabel(status, t);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -326,7 +329,9 @@ export function ToolResult({
               <div className="flex items-center gap-0.5 px-2 pb-1.5">
               {canCopy ? (
                 <ToolResultAction
-                  label={copied ? "Copied" : "Copy result"}
+                  label={
+                    copied ? t("beui.toolResult.copied") : t("beui.toolResult.copy")
+                  }
                   onClick={handleCopy}
                 >
                   {copied ? (
@@ -337,7 +342,7 @@ export function ToolResult({
                 </ToolResultAction>
               ) : null}
               {onRetry ? (
-                <ToolResultAction label="Run again" onClick={onRetry}>
+                <ToolResultAction label={t("beui.toolResult.retry")} onClick={onRetry}>
                   <RotateCcw className="size-3.5" />
                 </ToolResultAction>
               ) : null}

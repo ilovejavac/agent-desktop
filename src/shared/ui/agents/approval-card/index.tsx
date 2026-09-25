@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { AgentDisclosure } from "@/shared/ui/agents/agent-disclosure.tsx";
 import { ActionSwapRollText } from "@/shared/ui/motion/action-swap-roll.tsx";
 import { Button } from "@/shared/ui/motion/button/index.tsx";
@@ -42,13 +44,15 @@ export type {
 
 const EMPTY_ANSWER: ApprovalCardAnswer = { selected: [], custom: "" };
 
-function getStatusLabel(status: ApprovalCardStatus) {
-  if (status === "submitting") return "Submitting";
-  if (status === "approved") return "Approved";
-  if (status === "rejected") return "Rejected";
-  if (status === "changes-requested") return "Changes requested";
-  if (status === "answered") return "Response submitted";
-  return "Input required";
+function getStatusLabel(status: ApprovalCardStatus, t: TFunction) {
+  if (status === "submitting") return t("beui.approvalCard.status.submitting");
+  if (status === "approved") return t("beui.approvalCard.status.approved");
+  if (status === "rejected") return t("beui.approvalCard.status.rejected");
+  if (status === "changes-requested") {
+    return t("beui.approvalCard.status.changesRequested");
+  }
+  if (status === "answered") return t("beui.approvalCard.status.answered");
+  return t("beui.approvalCard.status.pending");
 }
 
 function getStatusClass(status: ApprovalCardStatus) {
@@ -92,6 +96,7 @@ function QuestionOptions({
   onChange: (answer: ApprovalCardAnswer) => void;
   onSingleSelect?: () => void;
 }) {
+  const { t } = useTranslation();
   const custom = answer.custom ?? "";
 
   return (
@@ -143,7 +148,9 @@ function QuestionOptions({
         <Input
           value={custom}
           disabled={disabled}
-          placeholder={question.customPlaceholder ?? "Add another response…"}
+          placeholder={
+            question.customPlaceholder ?? t("beui.approvalCard.placeholder")
+          }
           onChange={(value) =>
             onChange({
               selected: question.multiple ? answer.selected : [],
@@ -163,10 +170,15 @@ function QuestionOptions({
 }
 
 function ProgressDots({ current, ids }: { current: number; ids: string[] }) {
+  const { t } = useTranslation();
+
   return (
     <span className="flex gap-1.5">
       <span className="sr-only">
-        Question {current + 1} of {ids.length}
+        {t("beui.approvalCard.questionProgress", {
+          current: current + 1,
+          total: ids.length,
+        })}
       </span>
       {ids.map((id, index) => (
         <motion.span
@@ -189,7 +201,7 @@ function ProgressDots({ current, ids }: { current: number; ids: string[] }) {
 }
 
 export function ApprovalCard({
-  title = "Approval required",
+  title,
   description,
   children,
   questions = [],
@@ -205,11 +217,12 @@ export function ApprovalCard({
   onReject,
   onRequestChanges,
   onDismiss,
-  approveLabel = "Approve",
-  submitLabel = "Submit response",
+  approveLabel,
+  submitLabel,
   result,
   className,
 }: ApprovalCardProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const [internalAnswers, setInternalAnswers] =
     useState<ApprovalCardAnswers>(defaultAnswers);
@@ -229,9 +242,10 @@ export function ApprovalCard({
   const currentAnswer = question
     ? (currentAnswers[question.id] ?? EMPTY_ANSWER)
     : EMPTY_ANSWER;
-  const displayTitle = question?.title ?? title;
+  const displayTitle =
+    question?.title ?? title ?? t("beui.approvalCard.title");
   const titleKey = question?.id ?? String(status);
-  const statusLabel = getStatusLabel(status);
+  const statusLabel = getStatusLabel(status, t);
 
   const clearAutoAdvance = useCallback(() => {
     if (autoAdvanceTimer.current === undefined) return;
@@ -343,7 +357,7 @@ export function ApprovalCard({
             {onDismiss ? (
               <button
                 type="button"
-                aria-label="Dismiss"
+                aria-label={t("beui.approvalCard.dismiss")}
                 onClick={onDismiss}
                 className="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -394,7 +408,7 @@ export function ApprovalCard({
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label="Previous question"
+                      aria-label={t("beui.approvalCard.previousQuestion")}
                       disabled={busy || currentStep === 0}
                       onClick={() => setStep(currentStep - 1)}
                       className="rounded-full"
@@ -411,8 +425,8 @@ export function ApprovalCard({
                   size={currentStep === questions.length - 1 ? "sm" : "icon"}
                   aria-label={
                     currentStep === questions.length - 1
-                      ? "Submit response"
-                      : "Next question"
+                      ? t("beui.approvalCard.submit")
+                      : t("beui.approvalCard.nextQuestion")
                   }
                   disabled={busy || !isAnswered(currentAnswer)}
                   onClick={continueQuestion}
@@ -422,7 +436,7 @@ export function ApprovalCard({
                     <LoaderCircle className={cn("size-4", !reduce && "animate-spin")} />
                   ) : currentStep === questions.length - 1 ? (
                     <>
-                      {submitLabel}
+                      {submitLabel ?? t("beui.approvalCard.submit")}
                       <ArrowRight className="size-3.5" />
                     </>
                   ) : (
@@ -438,7 +452,7 @@ export function ApprovalCard({
                   onClick={onApprove}
                   className="rounded-full"
                 >
-                  {approveLabel}
+                  {approveLabel ?? t("beui.approvalCard.approve")}
                 </Button>
                 {onRequestChanges ? (
                   <Button

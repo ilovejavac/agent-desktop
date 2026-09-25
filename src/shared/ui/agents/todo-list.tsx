@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import { ChevronDown, ListTodo } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -15,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { ActionSwapRollText } from "@/shared/ui/motion/action-swap-roll.tsx";
 import { AgentDisclosure } from "@/shared/ui/agents/agent-disclosure.tsx";
 import {
@@ -49,11 +51,11 @@ export interface TodoListProps {
   className?: string;
 }
 
-function statusLabel(status: TodoItemStatus) {
-  if (status === "in-progress") return "In progress";
-  if (status === "completed") return "Completed";
-  if (status === "cancelled") return "Cancelled";
-  return "Pending";
+function statusLabel(status: TodoItemStatus, t: TFunction) {
+  if (status === "in-progress") return t("beui.todoList.status.inProgress");
+  if (status === "completed") return t("beui.todoList.status.completed");
+  if (status === "cancelled") return t("beui.todoList.status.cancelled");
+  return t("beui.todoList.status.pending");
 }
 
 function TodoHeaderIcon({ complete }: { complete: boolean }) {
@@ -203,7 +205,7 @@ function TodoStatusIcon({
 
 export function TodoList({
   items,
-  title = "To-dos",
+  title,
   open,
   defaultOpen = true,
   onOpenChange,
@@ -211,8 +213,10 @@ export function TodoList({
   maxHeight = 248,
   className,
 }: TodoListProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
+  const resolvedTitle = title ?? t("beui.todoList.title");
   const triggerId = `${baseId}-trigger`;
   const contentId = `${baseId}-content`;
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -261,7 +265,7 @@ export function TodoList({
 
   return (
     <section
-      aria-label="Agent task list"
+      aria-label={t("beui.todoList.ariaLabel")}
       className={cn(
         "w-full overflow-hidden rounded-2xl border border-border/70",
         className,
@@ -277,7 +281,7 @@ export function TodoList({
       >
         <TodoHeaderIcon complete={allComplete} />
         <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/90">
-          {title}
+          {resolvedTitle}
         </h3>
         <span
           className={cn(
@@ -286,7 +290,7 @@ export function TodoList({
           )}
         >
           <span className="sr-only">
-            {completed} of {items.length} tasks completed
+            {t("beui.todoList.progress", { completed, total: items.length })}
           </span>
           <span aria-hidden="true" className="inline-flex">
             <ActionSwapRollText value={String(completed)}>
@@ -341,7 +345,7 @@ export function TodoList({
                     className="flex min-h-9 items-center gap-2.5 rounded-xl px-1.5 py-1"
                   >
                     <TodoStatusIcon status={status} progress={item.progress} />
-                    <span className="sr-only">{statusLabel(status)}: </span>
+                    <span className="sr-only">{statusLabel(status, t)}: </span>
                     <span
                       className={cn(
                         "min-w-0 flex-1 truncate text-sm leading-5",

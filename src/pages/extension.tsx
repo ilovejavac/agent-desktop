@@ -1,3 +1,4 @@
+import {useTranslation} from "react-i18next";
 import {NavList, NavSlot} from "@/widgets/app-layout";
 import type {NavItem} from "@/widgets/app-layout";
 
@@ -12,14 +13,15 @@ import type {NavItem} from "@/widgets/app-layout";
  * 全应用只有这一个槽位，所以 <NavSlot> 不带 name。
  * header 不在这里 —— 每个页面自己的 header 由页面自己在 <Outlet /> 里渲染。
  */
-const sectionNavItems: NavItem[] = [
-    {to: "/extension", label: "资料库", icon: "i-hugeicons-archive-01"},
-    {to: "/extension/plugins", label: " 插件", icon: "i-hugeicons-plug-socket"},
-    {to: "/extension/skills", label: "Skill", icon: "i-hugeicons-wrench-01"},
-    {to: "/extension/connects", label: "连接器", icon: "i-hugeicons-flow-connection"},
-];
-
 export default function LibraryView() {
+    const {t} = useTranslation();
+    const sectionNavItems: NavItem[] = [
+        {to: "/extension", label: t("extension.library"), icon: "i-hugeicons-archive-01"},
+        {to: "/extension/plugins", label: t("extension.plugins"), icon: "i-hugeicons-plug-socket"},
+        {to: "/extension/skills", label: t("extension.skills"), icon: "i-hugeicons-wrench-01"},
+        {to: "/extension/connects", label: t("extension.connects"), icon: "i-hugeicons-flow-connection"},
+    ];
+
     return (
         <>
             <NavSlot>

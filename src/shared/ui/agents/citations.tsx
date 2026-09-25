@@ -6,6 +6,7 @@
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
 import { BookOpenText, ChevronDown, ExternalLink, Globe2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useTranslation } from "react-i18next";
 import {
   type ReactNode,
   useCallback,
@@ -64,10 +65,12 @@ export function Citation({
   idPrefix,
   className,
 }: CitationProps) {
+  const { t } = useTranslation();
+
   return (
     <a
       href={`#${citationTargetId(idPrefix, citationId)}`}
-      aria-label={`View citation ${index}`}
+      aria-label={t("beui.citations.viewCitation", { index })}
       className={cn(
         "mx-0.5 inline-flex min-w-4 -translate-y-0.5 items-center justify-center rounded-md bg-muted/60 px-1 py-0.5 text-[10px] font-semibold leading-none text-muted-foreground no-underline outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
         className,
@@ -231,14 +234,16 @@ export function CitationList({
 
 export function Citations({
   citations,
-  title = "Sources",
+  title,
   open,
   defaultOpen = false,
   onOpenChange,
   idPrefix,
   className,
 }: CitationsProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedTitle = title ?? t("beui.citations.title");
   const baseId = useId();
   const contentId = `${baseId}-content`;
   const resolvedPrefix =
@@ -263,7 +268,7 @@ export function Citations({
         className="group -ml-1 flex min-h-8 items-center gap-2 rounded-lg px-1 text-left text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <BookOpenText className="size-4" />
-        <span className="font-medium">{title}</span>
+        <span className="font-medium">{resolvedTitle}</span>
         <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
           {citations.length}
         </span>

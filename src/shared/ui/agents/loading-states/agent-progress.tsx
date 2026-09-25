@@ -5,6 +5,7 @@
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
 import { motion, useReducedMotion } from "motion/react";
+import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { EASE_IN_OUT } from "@/lib/ease.ts";
 import { cn } from "@/lib/utils.ts";
@@ -41,13 +42,15 @@ function formatElapsed(totalSeconds: number) {
 }
 
 export function AgentProgress({
-  label = "Churning",
+  label,
   elapsedSeconds,
   initialSeconds = 0,
   running = true,
   className,
 }: AgentProgressProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedLabel = label ?? t("beui.agentProgress.label");
   const [internalSeconds, setInternalSeconds] = useState(initialSeconds);
 
   useEffect(() => {
@@ -66,7 +69,7 @@ export function AgentProgress({
   return (
     <span
       role="status"
-      aria-label={`${label}, in progress`}
+      aria-label={resolvedLabel}
       className={cn(
         "inline-flex items-center gap-3 font-mono text-sm text-muted-foreground",
         className,
@@ -97,7 +100,7 @@ export function AgentProgress({
           />
         ))}
       </span>
-      <span className="font-sans font-medium">{label}</span>
+      <span className="font-sans font-medium">{resolvedLabel}</span>
       <span
         aria-hidden="true"
         className="tabular-nums text-muted-foreground/70"

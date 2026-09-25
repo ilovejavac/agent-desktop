@@ -4,10 +4,12 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import { Check, CircleAlert, RotateCcw } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { EASE_IN_OUT, EASE_OUT, SPRING_PRESS } from "@/lib/ease.ts";
 import { useHoverCapable } from "@/lib/hooks/use-hover-capable.ts";
 import { cn } from "@/lib/utils.ts";
@@ -40,13 +42,13 @@ export interface ImageGenerationProps {
   statusClassName?: string;
 }
 
-const STATUS_TEXT: Record<ImageGenerationStatus, string> = {
-  queued: "Waiting to generate",
-  generating: "Generating image",
-  refining: "Refining details",
-  complete: "Image ready",
-  error: "Generation failed",
-};
+function statusTextFor(status: ImageGenerationStatus, t: TFunction): string {
+  if (status === "queued") return t("beui.imageGeneration.status.queued");
+  if (status === "generating") return t("beui.imageGeneration.status.generating");
+  if (status === "refining") return t("beui.imageGeneration.status.refining");
+  if (status === "complete") return t("beui.imageGeneration.status.complete");
+  return t("beui.imageGeneration.status.error");
+}
 
 const MEDIA_STATE: Record<
   ImageGenerationStatus,
@@ -262,11 +264,12 @@ export function ImageGeneration({
   mediaClassName,
   statusClassName,
 }: ImageGenerationProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const active =
     status === "queued" || status === "generating" || status === "refining";
   const mediaState = MEDIA_STATE[status];
-  const resolvedStatusText = statusText ?? STATUS_TEXT[status];
+  const resolvedStatusText = statusText ?? statusTextFor(status, t);
   const resolvedLabel =
     label ?? (prompt ? `${resolvedStatusText}: ${prompt}` : resolvedStatusText);
 

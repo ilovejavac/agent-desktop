@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import {
   Check,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AgentCode,
   type AgentCodeLanguage,
@@ -65,14 +67,14 @@ export interface ToolApprovalProps {
   className?: string;
 }
 
-function getStatusCopy(status: ToolApprovalStatus) {
-  if (status === "approving") return "Approving";
-  if (status === "approved") return "Approved";
-  if (status === "denied") return "Denied";
-  if (status === "running") return "Running";
-  if (status === "complete") return "Completed";
-  if (status === "error") return "Failed";
-  return "Approval required";
+function getStatusCopy(status: ToolApprovalStatus, t: TFunction) {
+  if (status === "approving") return t("beui.toolApproval.status.approving");
+  if (status === "approved") return t("beui.toolApproval.status.approved");
+  if (status === "denied") return t("beui.toolApproval.status.denied");
+  if (status === "running") return t("beui.toolApproval.status.running");
+  if (status === "complete") return t("beui.toolApproval.status.complete");
+  if (status === "error") return t("beui.toolApproval.status.error");
+  return t("beui.toolApproval.status.pending");
 }
 
 function getStatusBadgeClass(status: ToolApprovalStatus) {
@@ -109,7 +111,7 @@ export function ToolApprovalCode({
 
 export function ToolApproval({
   tool,
-  title = "Allow this tool to run?",
+  title,
   description,
   parameters = [],
   status = "pending",
@@ -121,8 +123,10 @@ export function ToolApproval({
   onDeny,
   className,
 }: ToolApprovalProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
+  const resolvedTitle = title ?? t("beui.toolApproval.title");
   const detailsId = `${baseId}-details`;
   const previousStatus = useRef(status);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
@@ -178,7 +182,7 @@ export function ToolApproval({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="font-medium text-foreground">{title}</div>
+              <div className="font-medium text-foreground">{resolvedTitle}</div>
               <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                 {tool}
               </div>
@@ -189,7 +193,7 @@ export function ToolApproval({
                 getStatusBadgeClass(status),
               )}
             >
-              {getStatusCopy(status)}
+              {getStatusCopy(status, t)}
             </span>
           </div>
           {description ? (
@@ -204,7 +208,7 @@ export function ToolApproval({
               onClick={() => setOpen(!currentOpen)}
               className="mt-2 inline-flex items-center gap-1 rounded-md text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              View details
+              {t("beui.toolApproval.viewDetails")}
               <motion.span
                 aria-hidden="true"
                 animate={{ rotate: currentOpen ? 180 : 0 }}
@@ -252,7 +256,7 @@ export function ToolApproval({
               transition={SPRING_PRESS}
               className="rounded-xl bg-foreground px-3 py-1.5 text-xs font-medium text-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              Allow once
+              {t("beui.toolApproval.allowOnce")}
             </motion.button>
             {onAlwaysAllow ? (
               <motion.button
@@ -262,7 +266,7 @@ export function ToolApproval({
                 transition={SPRING_PRESS}
                 className="rounded-xl border border-border/60 bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Always allow
+                {t("beui.toolApproval.alwaysAllow")}
               </motion.button>
             ) : null}
             <button
@@ -270,7 +274,7 @@ export function ToolApproval({
               onClick={onDeny}
               className="rounded-xl px-3 py-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Deny
+              {t("beui.toolApproval.deny")}
             </button>
           </motion.div>
         ) : null}

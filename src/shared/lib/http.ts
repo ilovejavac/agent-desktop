@@ -1,4 +1,5 @@
 import Axios, { isAxiosError, type AxiosError, type AxiosRequestConfig } from "axios";
+import i18n from "@/shared/lib/i18n/index.ts";
 import {getApiBaseUrl} from "@/shared/lib/env.ts";
 
 /**
@@ -37,11 +38,11 @@ export type BodyType<BodyData> = BodyData;
 /** 把 axios 错误转成可直接展示给用户的文案 */
 export function getApiErrorMessage(error: unknown): string {
   if (!isAxiosError(error)) {
-    return error instanceof Error ? error.message : "未知错误";
+    return error instanceof Error ? error.message : i18n.t("http.unknownError");
   }
-  if (error.code === "ECONNABORTED") return "请求超时";
+  if (error.code === "ECONNABORTED") return i18n.t("http.timeout");
   const status = error.response?.status;
-  if (status === undefined) return "网络异常，请检查后台地址是否能连通";
+  if (status === undefined) return i18n.t("http.networkError");
   const payload = error.response?.data as { message?: string } | undefined;
-  return payload?.message ?? `请求失败（HTTP ${status}）`;
+  return payload?.message ?? i18n.t("http.requestFailed", { status });
 }

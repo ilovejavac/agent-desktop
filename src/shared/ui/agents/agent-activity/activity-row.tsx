@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useTranslation } from "react-i18next";
 import { EASE_OUT, SPRING_LAYOUT } from "@/lib/ease.ts";
 import { cn } from "@/lib/utils.ts";
 import type {
@@ -115,6 +116,7 @@ function SearchResultRow({
 }
 
 function SearchRow({ item }: { item: AgentActivitySearch }) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const enter = reduce ? { opacity: 1 } : { opacity: 0, y: 6 };
   const visible = { opacity: 1, y: 0 };
@@ -161,7 +163,7 @@ function SearchRow({ item }: { item: AgentActivitySearch }) {
             transition={transition}
             className="px-1.5 py-1 pl-8 text-muted-foreground/55"
           >
-            +{item.moreCount} more
+            {t("beui.agentActivity.moreResults", { n: item.moreCount })}
           </motion.div>
         ) : null}
       </AnimatePresence>

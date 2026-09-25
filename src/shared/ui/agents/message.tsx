@@ -11,6 +11,7 @@ import {
   type ReactNode,
   useContext,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { EASE_OUT } from "@/lib/ease.ts";
 import { cn } from "@/lib/utils.ts";
 import { MessageSideContext } from "@/shared/ui/agents/message-context.tsx";
@@ -81,6 +82,7 @@ export function Message({
   style,
   ...props
 }: MessageProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
 
   return (
@@ -89,7 +91,12 @@ export function Message({
         <motion.article
           data-slot="message"
           data-from={from}
-          aria-label={props["aria-label"] ?? `${from} message`}
+          aria-label={
+            props["aria-label"] ??
+            (from === "user"
+              ? t("beui.message.fromUser")
+              : t("beui.message.fromAssistant"))
+          }
           initial={
             initial ??
             (animateIn && !reduce
@@ -240,11 +247,13 @@ export function MessageMarker({ className, ...props }: MessageMarkerProps) {
 }
 
 export function MessageTyping({
-  label = "Responding",
+  label,
   className,
   ...props
 }: MessageTypingProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedLabel = label ?? t("beui.message.responding");
 
   return (
     <span
@@ -252,7 +261,7 @@ export function MessageTyping({
       className={cn("inline-flex h-5 items-center gap-1", className)}
       {...props}
     >
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{resolvedLabel}</span>
       {[0, 1, 2].map((index) => (
         <motion.span
           key={index}

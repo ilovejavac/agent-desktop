@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   type AgentCodeLanguage,
   AgentCodeLine,
@@ -87,6 +88,7 @@ export function FileDiff({
   onCopy,
   className,
 }: FileDiffProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
@@ -188,11 +190,11 @@ export function FileDiff({
         <span className="grid size-4 shrink-0 place-items-center text-muted-foreground/60">
           {streaming ? (
             <LoaderCircle
-              aria-label="Applying changes"
+              aria-label={t("beui.fileDiff.applying")}
               className={cn("size-3.5", !reduce && "animate-spin")}
             />
           ) : (
-            <Check aria-label="Changes applied" className="size-3.5" />
+            <Check aria-label={t("beui.fileDiff.applied")} className="size-3.5" />
           )}
         </span>
         <motion.span
@@ -221,7 +223,7 @@ export function FileDiff({
               style={{ maxHeight }}
             >
               <div className="font-mono text-xs leading-5">
-                <span className="sr-only">File changes</span>
+                <span className="sr-only">{t("beui.fileDiff.label")}</span>
                 {lines.map((line, index) => {
                   const type = line.type ?? "context";
                   return (
@@ -269,8 +271,12 @@ export function FileDiff({
               <div className="flex justify-end px-2 pb-1.5 pt-1">
                 <motion.button
                   type="button"
-                  aria-label={copied ? "Copied" : "Copy diff"}
-                  title={copied ? "Copied" : "Copy diff"}
+                  aria-label={
+                    copied ? t("beui.fileDiff.copied") : t("beui.fileDiff.copy")
+                  }
+                  title={
+                    copied ? t("beui.fileDiff.copied") : t("beui.fileDiff.copy")
+                  }
                   onClick={handleCopy}
                   whileTap={reduce ? undefined : { scale: 0.9 }}
                   transition={SPRING_PRESS}

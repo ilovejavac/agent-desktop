@@ -22,6 +22,7 @@ import {
   useId,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   EASE_OUT,
   SPRING_LAYOUT,
@@ -307,15 +308,18 @@ export function MessageBubbleCollapsible({
   defaultOpen = false,
   onOpenChange,
   collapsedLines = 4,
-  moreLabel = "Show more",
-  lessLabel = "Show less",
+  moreLabel,
+  lessLabel,
   contentClassName,
   triggerClassName,
   className,
   children,
   ...props
 }: MessageBubbleCollapsibleProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedMoreLabel = moreLabel ?? t("beui.messageBubble.more");
+  const resolvedLessLabel = lessLabel ?? t("beui.messageBubble.less");
   const contentId = useId();
   const notifyLayout = useContext(MessageBubbleLayoutContext);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
@@ -359,7 +363,7 @@ export function MessageBubbleCollapsible({
           triggerClassName,
         )}
       >
-        <span>{currentOpen ? lessLabel : moreLabel}</span>
+        <span>{currentOpen ? resolvedLessLabel : resolvedMoreLabel}</span>
         <motion.span
           aria-hidden="true"
           animate={{ rotate: currentOpen ? 180 : 0 }}

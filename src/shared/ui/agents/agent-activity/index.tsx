@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import { ChevronDown } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -15,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { ThinkingShimmer } from "@/shared/ui/agents/loading-states/thinking-shimmer.tsx";
 import { AgentDisclosure } from "@/shared/ui/agents/agent-disclosure.tsx";
 import {
@@ -83,29 +85,28 @@ function getContentType(items: AgentActivityItem[]): AgentActivityContentType {
   return first && items.every((item) => item.type === first) ? first : "mixed";
 }
 
-function getActiveLabel(type: AgentActivityContentType) {
-  if (type === "search") return "Searching the web…";
-  if (type === "tool") return "Running tools…";
-  if (type === "trace") return "Working through the run…";
-  if (type === "mixed") return "Working through it…";
-  return "Thinking…";
+function getActiveLabel(type: AgentActivityContentType, t: TFunction) {
+  if (type === "search") return t("beui.agentActivity.active.search");
+  if (type === "tool") return t("beui.agentActivity.active.tool");
+  if (type === "trace") return t("beui.agentActivity.active.trace");
+  if (type === "mixed") return t("beui.agentActivity.active.mixed");
+  return t("beui.agentActivity.active.thinking");
 }
 
 function getSummary(
   type: AgentActivityContentType,
   items: AgentActivityItem[],
   duration: number,
+  t: TFunction,
 ): ReactNode {
   if (type === "step" || type === "text") {
-    return (
-      <>
-        Thought for <span className="tabular-nums">{formatDuration(duration)}</span>
-      </>
-    );
+    return t("beui.agentActivity.summary.thoughtFor", {
+      duration: formatDuration(duration),
+    });
   }
-  if (type === "search") return "Searched the web";
+  if (type === "search") return t("beui.agentActivity.summary.searched");
   if (type === "tool") {
-    return `Ran ${items.length} ${items.length === 1 ? "tool" : "tools"}`;
+    return t("beui.agentActivity.summary.ranTools", { count: items.length });
   }
   if (type === "trace") {
     const messages = items.filter(
@@ -114,9 +115,9 @@ function getSummary(
         (item.kind === "thinking" || item.kind === "message"),
     ).length;
     const tools = items.length - messages;
-    return `${tools} ${tools === 1 ? "tool call" : "tool calls"}, ${messages} ${messages === 1 ? "message" : "messages"}`;
+    return t("beui.agentActivity.summary.trace", { tools, messages });
   }
-  return `Completed ${items.length} ${items.length === 1 ? "step" : "steps"}`;
+  return t("beui.agentActivity.summary.completed", { count: items.length });
 }
 
 export function AgentActivity({
@@ -136,6 +137,7 @@ export function AgentActivity({
   className,
   contentClassName,
 }: AgentActivityProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
@@ -187,8 +189,9 @@ export function AgentActivity({
     if (next) requestAnimationFrame(() => viewportRef.current?.scrollTo({ top: 0 }));
   };
 
-  const liveLabel = activeLabel ?? getActiveLabel(contentType);
-  const completedSummary = summary ?? getSummary(contentType, items, duration);
+  const liveLabel = activeLabel ?? getActiveLabel(contentType, t);
+  const completedSummary =
+    summary ?? getSummary(contentType, items, duration, t);
   const maskImage = capped
     ? working
       ? "linear-gradient(to bottom, transparent, black 12px)"

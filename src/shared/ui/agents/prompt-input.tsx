@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/motion/button/index.tsx";
 import {
   MorphPopover,
@@ -87,12 +88,16 @@ export function PromptInput({
   leadingAction,
   className,
   disabled,
-  placeholder = "Ask the agent to do something…",
-  "aria-label": ariaLabel = "Prompt",
+  placeholder,
+  "aria-label": ariaLabel,
   onKeyDown,
   ...textareaProps
 }: PromptInputProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedPlaceholder =
+    placeholder ?? t("beui.promptInput.placeholder");
+  const resolvedAriaLabel = ariaLabel ?? t("beui.promptInput.ariaLabel");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const measurementRef = useRef<HTMLDivElement>(null);
   const [internalValue, setInternalValue] = useState(defaultValue);
@@ -187,8 +192,8 @@ export function PromptInput({
         ref={textareaRef}
         value={currentValue}
         disabled={disabled}
-        placeholder={placeholder}
-        aria-label={ariaLabel}
+        placeholder={resolvedPlaceholder}
+        aria-label={resolvedAriaLabel}
         rows={minRows}
         {...textareaProps}
         onChange={(event) => setValue(event.target.value)}
@@ -205,7 +210,7 @@ export function PromptInput({
                 variant="ghost"
                 size="icon"
                 disabled={disabled || loading}
-                aria-label="Add to prompt"
+                aria-label={t("beui.promptInput.addToPrompt")}
                 className="size-8 rounded-full"
               >
                 <motion.span
@@ -272,7 +277,7 @@ export function PromptInput({
                   </span>
                 ) : null}
                 <span className="truncate text-muted-foreground">
-                  {currentModel?.label ?? "Choose model"}
+                  {currentModel?.label ?? t("beui.promptInput.chooseModel")}
                 </span>
               </span>
             </SelectTrigger>
@@ -304,7 +309,9 @@ export function PromptInput({
           type={loading ? "button" : "submit"}
           size="icon"
           disabled={loading ? !onStop : !canSubmit}
-          aria-label={loading ? "Stop generating" : "Send prompt"}
+          aria-label={
+            loading ? t("beui.promptInput.stop") : t("beui.promptInput.send")
+          }
           onClick={loading ? onStop : undefined}
           className="ml-auto size-8 rounded-full"
         >

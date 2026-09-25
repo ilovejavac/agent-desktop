@@ -4,8 +4,10 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Loader } from "@/shared/ui/motion/loader.tsx";
 import { TextScramble } from "@/shared/ui/motion/text-scramble.tsx";
 import { EASE_OUT, SPRING_SWAP } from "@/lib/ease.ts";
@@ -16,12 +18,12 @@ import {
 } from "@/lib/text-shimmer.ts";
 import { cn } from "@/lib/utils.ts";
 
-const DEFAULT_PHRASES = [
-  "Thinking",
-  "Reading the context",
-  "Connecting the details",
-  "Forming a response",
-];
+/** 默认短语来自语言包（用 returnObjects 取数组，而不是把它拼成一句话）。 */
+function defaultPhrases(t: TFunction): string[] {
+  const value = t("beui.reasoningText.phrases", { returnObjects: true });
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
 
 const CASCADE_STAGGER = 0.025;
 
@@ -156,17 +158,22 @@ function ScramblePhrase({
 }
 
 export function ReasoningText({
-  phrases = DEFAULT_PHRASES,
+  phrases,
   variant = "cascade",
   interval = 1800,
   shimmerDuration = 2.2,
   indicator,
   className,
 }: ReasoningTextProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const [index, setIndex] = useState(0);
   const statusId = useId();
-  const safePhrases = phrases.length > 0 ? phrases : DEFAULT_PHRASES;
+  const safePhrases = phrases?.length
+    ? phrases
+    : defaultPhrases(t).length
+      ? defaultPhrases(t)
+      : [t("beui.reasoningText.label")];
   const phrase = safePhrases[index % safePhrases.length];
   const longestPhrase = safePhrases.reduce((longest, current) =>
     current.length > longest.length ? current : longest,
@@ -201,7 +208,7 @@ export function ReasoningText({
               variant="ascii-line"
               size={14}
               speed={0.8}
-              label="Reasoning"
+              label={t("beui.reasoningText.label")}
             />
           )}
         </span>

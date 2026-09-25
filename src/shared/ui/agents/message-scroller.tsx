@@ -4,6 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
+import type { TFunction } from "i18next";
 import { useReducedMotion } from "motion/react";
 import {
   type ComponentPropsWithRef,
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   PreviewRail,
   type PreviewRailItem,
@@ -40,11 +42,12 @@ function getMessageText(message: HTMLElement) {
 
 function getMessagePreview(
   message: HTMLElement,
-  assistantResponse?: HTMLElement,
+  assistantResponse: HTMLElement | undefined,
+  t: TFunction,
 ) {
   const text = getMessageText(message);
   if (!text) {
-    return { label: "Message", description: undefined };
+    return { label: t("beui.messageScroller.message"), description: undefined };
   }
 
   if (text.length <= PREVIEW_TITLE_LENGTH) {
@@ -113,10 +116,10 @@ export function MessageScroller({
   followThreshold = 56,
   smooth = true,
   onFollowChange,
-  label = "Conversation",
+  label,
   busy,
   navigation,
-  navigationLabel = "Message navigation",
+  navigationLabel,
   viewportClassName,
   contentClassName,
   railClassName,
@@ -127,7 +130,11 @@ export function MessageScroller({
   children,
   ...props
 }: MessageScrollerProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const resolvedLabel = label ?? t("beui.messageScroller.conversation");
+  const resolvedNavigationLabel =
+    navigationLabel ?? t("beui.messageScroller.navigation");
   const viewportRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(followOutput);
@@ -235,13 +242,16 @@ export function MessageScroller({
               .slice(index + 1)
               .find((candidate) => candidate.dataset.from === "assistant")
           : undefined;
-      const preview = getMessagePreview(message, assistantResponse);
+      const preview = getMessagePreview(message, assistantResponse, t);
 
       return {
         id,
         label: preview.label,
         description: preview.description,
-        ariaLabel: `Go to ${sender} message ${index + 1} of ${messages.length}`,
+        ariaLabel: t("beui.messageScroller.goTo", {
+          index: index + 1,
+          total: messages.length,
+        }),
       };
     });
 
@@ -261,7 +271,7 @@ export function MessageScroller({
     setRailOverflowing(
       viewport.scrollHeight > viewport.clientHeight + 1 && messages.length > 1,
     );
-  }, [navigation]);
+  }, [navigation, t]);
 
   const scheduleRailSync = useCallback(() => {
     if (navigation !== "rail") return;
@@ -412,7 +422,7 @@ export function MessageScroller({
   const viewport = (
     <section
       ref={setViewportRef}
-      aria-label={label}
+      aria-label={resolvedLabel}
       {...restViewportProps}
       onScroll={(event) => {
         handleScroll();
@@ -464,7 +474,7 @@ export function MessageScroller({
       {navigation === "rail" ? (
         <PreviewRail
           items={railOverflowing ? railItems : []}
-          label={navigationLabel}
+          label={resolvedNavigationLabel}
           activeId={activeRailId}
           onItemSelect={scrollToRailItem}
           previewSide="before"

@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   MorphPopover,
   MorphPopoverContent,
@@ -380,6 +381,7 @@ function ResourceRow({
   renderMenu,
   setRef,
 }: ResourceRowProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const canTouch = useTouchCapable();
   const [hovered, setHovered] = useState(false);
@@ -416,19 +418,19 @@ function ResourceRow({
   }) ?? (
     <>
       <ResourceMenuAction icon={Pencil} onSelect={runFromMenu(onRenameStart)}>
-        Rename
+        {t("beui.aiSidebar.renameAction")}
       </ResourceMenuAction>
       {moves.up || moves.down || moves.into || moves.out ? (
         <div aria-hidden="true" className="my-1 h-px bg-border" />
       ) : null}
       {moves.up ? (
         <ResourceMenuAction icon={ArrowUp} onSelect={runFromMenu(moves.up)}>
-          Move up
+          {t("beui.aiSidebar.moveUp")}
         </ResourceMenuAction>
       ) : null}
       {moves.down ? (
         <ResourceMenuAction icon={ArrowDown} onSelect={runFromMenu(moves.down)}>
-          Move down
+          {t("beui.aiSidebar.moveDown")}
         </ResourceMenuAction>
       ) : null}
       {moves.into ? (
@@ -436,12 +438,12 @@ function ResourceRow({
           icon={FolderInput}
           onSelect={runFromMenu(moves.into.run)}
         >
-          Move into {moves.into.label}
+          {t("beui.aiSidebar.moveInto", { label: moves.into.label })}
         </ResourceMenuAction>
       ) : null}
       {moves.out ? (
         <ResourceMenuAction icon={Undo2} onSelect={runFromMenu(moves.out)}>
-          Move out
+          {t("beui.aiSidebar.moveOut")}
         </ResourceMenuAction>
       ) : null}
     </>
@@ -516,7 +518,7 @@ function ResourceRow({
         <input
           ref={inputRef}
           value={draft}
-          aria-label={`Rename ${row.item.label}`}
+          aria-label={t("beui.aiSidebar.rename", { label: row.item.label })}
           onChange={(event) => setDraft(event.target.value)}
           draggable={false}
           onClick={(event) => event.stopPropagation()}
@@ -551,7 +553,7 @@ function ResourceRow({
               type="button"
               draggable={false}
               tabIndex={-1}
-              aria-label={`Actions for ${row.item.label}`}
+              aria-label={t("beui.aiSidebar.actions", { label: row.item.label })}
               onClick={(event) => event.stopPropagation()}
               className={cn(
                 "grid size-7 shrink-0 place-items-center rounded-lg outline-none transition-opacity hover:bg-foreground/5 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/resource:opacity-100 group-data-[menu-open=true]/resource:opacity-100",
@@ -591,9 +593,11 @@ export function AISidebar({
   defaultExpandedIds = [],
   renderIcon,
   renderMenu,
-  ariaLabel = "Resources",
+  ariaLabel,
   className,
 }: AISidebarProps) {
+  const { t } = useTranslation();
+  const resolvedAriaLabel = ariaLabel ?? t("beui.aiSidebar.ariaLabel");
   const [internalItems, setInternalItems] = useState(items ?? defaultItems);
   const [internalActiveId, setInternalActiveId] = useState(defaultActiveId);
   const [expandedIds, setExpandedIds] = useState(
@@ -657,7 +661,7 @@ export function AISidebar({
   const performMove = useCallback(
     async (move: SidebarResourceMove) => {
       if (movePendingRef.current) {
-        setAnnouncement("Wait for the current move to finish.");
+        setAnnouncement(t("beui.aiSidebar.moveBusy"));
         return;
       }
       const before = renderedItems;
@@ -672,15 +676,30 @@ export function AISidebar({
       const target = move.targetId ? findResource(before, move.targetId) : null;
       setAnnouncement(
         target
-          ? `Moved ${moved?.label ?? "item"} ${move.position} ${target.label}.`
-          : `Moved ${moved?.label ?? "item"} to the top level.`,
+          ? t("beui.aiSidebar.moved", {
+              label: moved?.label ?? t("beui.aiSidebar.itemFallback"),
+              position:
+                move.position === "before"
+                  ? t("beui.aiSidebar.positionBefore")
+                  : move.position === "inside"
+                    ? t("beui.aiSidebar.positionInside")
+                    : t("beui.aiSidebar.positionAfter"),
+              target: target.label,
+            })
+          : t("beui.aiSidebar.movedToTop", {
+              label: moved?.label ?? t("beui.aiSidebar.itemFallback"),
+            }),
       );
 
       try {
         await onMove?.(move);
       } catch (error) {
         updateItems(before);
-        setAnnouncement(`Move failed. ${moved?.label ?? "Item"} was restored.`);
+        setAnnouncement(
+          t("beui.aiSidebar.moveFailed", {
+            label: moved?.label ?? t("beui.aiSidebar.itemFallback"),
+          }),
+        );
         onMoveError?.(error, move);
       } finally {
         movePendingRef.current = false;
@@ -860,7 +879,7 @@ export function AISidebar({
     <>
       <div
       role="tree"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
       aria-multiselectable="false"
       onDragOver={(event) => {
         if (!draggingId || event.target !== event.currentTarget) return;
@@ -910,7 +929,9 @@ export function AISidebar({
               updateItems(renameResource(before, row.item.id, trimmed));
               void Promise.resolve(onRename?.(row.item, trimmed)).catch(() => {
                 updateItems(before);
-                setAnnouncement(`Rename failed. ${row.item.label} was restored.`);
+                setAnnouncement(
+                  t("beui.aiSidebar.renameFailed", { label: row.item.label }),
+                );
               });
             }}
             onMenuOpenChange={(open) => {
@@ -972,7 +993,7 @@ export function AISidebar({
           data-active={dropTarget?.id === null || undefined}
           className="absolute inset-x-1 bottom-0 flex h-8 items-center justify-center rounded-lg border border-dashed border-border text-[10px] text-muted-foreground data-[active=true]:border-primary/50 data-[active=true]:bg-primary/10 data-[active=true]:text-foreground"
         >
-          Move to top level
+          {t("beui.aiSidebar.moveToTop")}
         </div>
       ) : null}
 

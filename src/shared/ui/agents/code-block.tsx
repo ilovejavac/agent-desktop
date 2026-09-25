@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   type AgentCodeLanguage,
   AgentCodeLine,
@@ -52,6 +53,7 @@ export function CodeBlock({
   onCopy,
   className,
 }: CodeBlockProps) {
+  const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
   const viewportRef = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<number | undefined>(undefined);
@@ -138,13 +140,15 @@ export function CodeBlock({
           ) : (
             <Check className="size-3" />
           )}
-          {streaming ? "Writing" : "Ready"}
+          {streaming ? t("beui.codeBlock.writing") : t("beui.codeBlock.ready")}
         </span>
         {copyable || onCopy ? (
           <motion.button
             type="button"
-            aria-label={copied ? "Copied" : "Copy code"}
-            title={copied ? "Copied" : "Copy code"}
+            aria-label={
+              copied ? t("beui.codeBlock.copied") : t("beui.codeBlock.copy")
+            }
+            title={copied ? t("beui.codeBlock.copied") : t("beui.codeBlock.copy")}
             onClick={handleCopy}
             whileTap={reduce ? undefined : { scale: 0.9 }}
             transition={SPRING_PRESS}
