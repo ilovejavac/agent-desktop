@@ -6,7 +6,7 @@ import { EVENT_CHANNEL_PATTERN, IPC_CHANNEL_PATTERN } from "./ipc/channel.ts";
  * Preload：把**一个通用 invoke + 一个通用 on** 暴露给渲染进程。
  *
  * 这里刻意没有通道清单 —— 通道的唯一真相是 service/ 下的文件
- * （命令由 electron/ipc/register.ts 注册，事件由 electron/ipc/events.ts 发）。
+ * （main 命令由 electron/ipc/register.ts 注册；main 事件和 worker 事件分别使用各自的传输）。
  * 所以**新增 IPC 时这个文件永远不用改**。
  *
  * 两个通道名都带方向后缀（`:ipc` / `:events`），所以这里能按方向校验：
@@ -24,16 +24,16 @@ import { EVENT_CHANNEL_PATTERN, IPC_CHANNEL_PATTERN } from "./ipc/channel.ts";
 
 // Port delivery uses transfer, not contextBridge serialization. The renderer installs
 // its message listener before requesting a port; nonce rejects stale-document handoffs.
-ipcRenderer.on('wali:thread-port', (event, nonce: string) => {
-    window.postMessage({ type: 'wali:thread-port', nonce }, '*', event.ports);
+ipcRenderer.on('wali:thread-port', (event, connection: { group: string; nonce: string }) => {
+    window.postMessage({ type: 'wali:thread-port', ...connection }, '*', event.ports);
 });
-ipcRenderer.on('wali:thread-disconnected', (_event, nonce: string) => {
-    window.postMessage({ type: 'wali:thread-disconnected', nonce }, '*');
+ipcRenderer.on('wali:thread-disconnected', (_event, connection: { group: string; nonce: string }) => {
+    window.postMessage({ type: 'wali:thread-disconnected', ...connection }, '*');
 });
 
 const bridge = {
     platform: process.platform,
-    requestThreadPort: (nonce: string): void => { ipcRenderer.send('wali:thread-connect', nonce); },
+    requestThreadPort: (group: string, nonce: string): void => { ipcRenderer.send('wali:thread-connect', group, nonce); },
 
     invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {
         if (typeof channel !== "string" || !IPC_CHANNEL_PATTERN.test(channel)) {

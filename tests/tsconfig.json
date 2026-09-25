@@ -5,7 +5,9 @@
     "paths": {
       "@/*": ["../src/*"],
       "~/*": ["../*"],
-      "~/ipc.modules.gen.ts": ["./thread/fixture-types.ts"]
+      "~/service.generated.ts": ["./thread/fixture-types.ts"],
+      "~/service.generated.ts?main": ["../service.generated.ts"],
+      "~/service.generated.ts?worker": ["../service.generated.ts"]
     }
   },
   "include": ["**/*.ts", "../src/vite-env.d.ts"],

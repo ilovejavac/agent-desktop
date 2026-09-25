@@ -1,9 +1,5 @@
-import { availableParallelism } from 'node:os';
 import type { Worker } from 'node:worker_threads';
-import { JobRegistry } from './job-registry.ts';
 
-export const RAW_CORE = 10;
-export const RAW_MAX = 20;
 export function failure(code: string, message = code): Error & { code: string } {
     return Object.assign(new Error(message), { code });
 }
@@ -11,153 +7,168 @@ interface Job {
     id: number; method: string; args: unknown[];
     resolve(value: unknown): void; reject(error: unknown): void;
     timer?: ReturnType<typeof setTimeout>;
+    task?: { jobId: string; started(execution: number): void };
 }
-interface Slot { worker: Worker; job?: Job; dead: boolean }
-interface Pool { slots: Slot[]; queue: Job[]; cursor: number; jobs: JobRegistry<Slot> }
-interface Options { cpuBudget: number; queueLimit: number; queueWaitMs: number; shutdownMs: number }
+interface Slot { worker: Worker; job?: Job; dead: boolean; initialized: boolean; mayReplace: boolean; ready: PromiseWithResolvers<string[]>; idleTimer?: ReturnType<typeof setTimeout> }
+interface Options { maxWorkers: number; idleMs: number; queueLimit: number; queueWaitMs: number; shutdownMs: number }
 
-/** Modules never borrow one another's workers. Global permits bound returned-handler concurrency.
- * Detached business work is deliberately not tracked and cannot be CPU-limited by this scheduler.
- */
+/** One utility owns exactly one module pool. Only the work Promise releases a slot. */
 export class Scheduler {
-    readonly capacity: { budget: number; core: number; max: number };
-    private pools = new Map<string, Pool>();
+    readonly capacity: { core: number; max: number };
+    private slots: Slot[] = [];
+    private queue: Job[] = [];
     private sequence = 0;
-    private active = 0;
     private cursor = 0;
     private stopping = false;
     private stopped?: Promise<void>;
     private finish?: () => void;
     private options: Options;
 
-    constructor(groups: readonly string[], private factory: (group: string) => Worker,
-        private event: (message: { channel: string; payload: unknown }) => void, options: Partial<Options> = {}) {
-        this.options = { cpuBudget: Math.max(1, availableParallelism() - 1), queueLimit: 100,
+    constructor(private factory: () => Worker,
+        private event: (message: any, reply?: (message: unknown) => void) => void, options: Partial<Options> = {}) {
+        this.options = { maxWorkers: 10, idleMs: 60_000, queueLimit: 50,
             queueWaitMs: 30_000, shutdownMs: 10_000, ...options };
-        const budget = Math.max(1, Math.floor(this.options.cpuBudget));
-        const share = Math.max(1, Math.floor(budget / Math.max(1, groups.length)));
-        this.capacity = { budget, core: Math.min(RAW_CORE, share), max: Math.min(RAW_MAX, share) };
-        for (const group of groups) this.pools.set(group, { slots: [], queue: [], cursor: 0, jobs: new JobRegistry<Slot>() });
+        this.capacity = { core: 1, max: this.options.maxWorkers };
     }
-
-    call(group: string, method: string, args: unknown[]): Promise<unknown> {
-        if (this.stopping) return Promise.reject(failure('SHUTDOWN'));
-        const pool = this.pools.get(group);
-        if (!pool) return Promise.reject(failure('UNKNOWN_GROUP'));
-        return new Promise((resolve, reject) => {
-            const job: Job = { id: ++this.sequence, method, args, resolve, reject };
-            if (!pool.queue.length && this.dispatch(group, pool, job)) return;
-            if (pool.queue.length >= this.options.queueLimit) { reject(failure('QUEUE_FULL')); return; }
-            pool.queue.push(job);
-            job.timer = setTimeout(() => {
-                const index = pool.queue.indexOf(job);
-                if (index < 0) return;
-                pool.queue.splice(index, 1);
-                reject(failure('QUEUE_TIMEOUT'));
-            }, this.options.queueWaitMs);
-        });
+    stats() { return { workers: this.slots.length, active: this.slots.filter(slot => slot.job).length, queued: this.queue.length }; }
+    async initialize(): Promise<string[]> {
+        if (this.stopping) throw failure('SHUTDOWN');
+        const slot = this.slots[0] ?? this.spawn();
+        slot.mayReplace = true;
+        return slot.ready.promise;
     }
+    cancel(jobId: string): void {
+        const index = this.queue.findIndex(job => job.task?.jobId === jobId);
+        if (index >= 0) {
+            const [job] = this.queue.splice(index, 1);
+            clearTimeout(job.timer); job.reject(failure('ABORT_ERR')); return;
+        }
+        const slot = this.slots.find(slot => slot.job?.task?.jobId === jobId);
+        slot?.worker.postMessage({ kind: 'abort', id: slot.job!.id, jobId });
+    }
+    submit(method: string, args: unknown[], task?: Job['task']): Promise<unknown> {
+        if (this.stopping) throw failure('SHUTDOWN');
+        if (this.queue.length >= this.options.queueLimit && this.slots.length >= this.capacity.max && this.slots.every(slot => slot.job)) throw failure('QUEUE_FULL');
+        const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+        const job: Job = { id: ++this.sequence, method, args, resolve, reject, task };
+        if (!this.queue.length && this.dispatch(job)) return promise;
+        this.queue.push(job);
+        job.timer = setTimeout(() => {
+            const index = this.queue.indexOf(job);
+            if (index < 0) return;
+            this.queue.splice(index, 1);
+            reject(failure('QUEUE_TIMEOUT'));
+        }, this.options.queueWaitMs);
+        return promise;
+    }
+    async call(method: string, args: unknown[]): Promise<unknown> { return this.submit(method, args); }
 
-    private dispatch(group: string, pool: Pool, job: Job): boolean {
-        if (this.active >= this.capacity.budget) return false;
+    private dispatch(job: Job): boolean {
         let slot: Slot | undefined;
-        for (let i = 0; i < pool.slots.length; i++) {
-            const candidate = pool.slots[(pool.cursor + i) % pool.slots.length];
+        for (let i = 0; i < this.slots.length; i++) {
+            const candidate = this.slots[(this.cursor + i) % this.slots.length];
             if (!candidate.dead && !candidate.job) { slot = candidate; break; }
         }
-        if (!slot && pool.slots.length < this.capacity.max) {
-            try { slot = this.spawn(group, pool); }
-            catch (error) { job.reject(failure('WORKER_START', String(error))); return true; }
+        if (!slot && this.slots.length < this.capacity.max) {
+            try { slot = this.spawn(); }
+            catch (error) { clearTimeout(job.timer); job.reject(failure('WORKER_START', String(error))); return true; }
         }
         if (!slot) return false;
-        clearTimeout(job.timer);
+        clearTimeout(job.timer); clearTimeout(slot.idleTimer);
         slot.job = job;
-        this.active++;
-        pool.cursor = (pool.slots.indexOf(slot) + 1) % pool.slots.length;
-        try { slot.worker.postMessage({ kind: 'call', id: job.id, method: job.method, args: job.args }); }
-        catch (error) { this.settle(slot, undefined, failure('CLONE_ERROR', String(error))); }
+        slot.mayReplace = true;
+        this.cursor = (this.slots.indexOf(slot) + 1) % this.slots.length;
+        try {
+            job.task?.started(job.id);
+            slot.worker.postMessage({ kind: 'call', id: job.id, method: job.method, args: job.args, jobId: job.task?.jobId });
+            job.args = []; // postMessage cloned them; no retry means no need to retain the input while busy.
+        } catch (error) { this.settle(slot, undefined, failure('CLONE_ERROR', String(error))); }
         return true;
     }
-
-    private spawn(group: string, pool: Pool): Slot {
-        const slot: Slot = { worker: this.factory(group), dead: false };
-        pool.slots.push(slot);
-        slot.worker.on('message', message => {
+    private spawn(mayReplace = true): Slot {
+        const worker = this.factory();
+        const ready = Promise.withResolvers<string[]>();
+        void ready.promise.catch(() => {});
+        const slot: Slot = { worker, dead: false, initialized: false, mayReplace, ready };
+        this.slots.push(slot);
+        worker.on('message', message => {
             if (slot.dead) return;
-            if (message?.kind === 'job-control') {
-                let reply: { value?: unknown; error?: { code: string; message: string } };
-                try {
-                    if (this.stopping && message.operation === 'register') throw failure('SHUTDOWN');
-                    reply = { value: pool.jobs.execute(slot, message.operation, message.jobId, message.token) };
-                } catch (error) {
-                    reply = { error: { code: error instanceof Error && 'code' in error ? String(error.code) : 'JOB_CONTROL_ERROR', message: String(error) } };
+            if (message?.kind === 'ready') { slot.initialized = true; ready.resolve(message.tasks ?? []); return; }
+            if (message?.kind === 'event' || message?.kind === 'task-event' || message?.kind === 'emit-reserve') {
+                if (message.kind !== 'event' && (message.id !== slot.job?.id || message.jobId !== slot.job?.task?.jobId)) {
+                    worker.postMessage({ kind: 'emit-ack', sequence: message.sequence, error: 'JOB_EXPIRED' });
+                    return;
                 }
-                slot.worker.postMessage({ kind: 'job-control-result', requestId: message.requestId, ...reply });
-                return;
+                this.event(message, response => { if (!slot.dead) worker.postMessage(response); }); return;
             }
-            if (message?.kind === 'event') { this.event(message); return; }
             if (message?.kind !== 'result' || message.id !== slot.job?.id) return;
             this.settle(slot, message.value, message.error ? failure(message.error.code, message.error.message) : undefined);
         });
         const died = (reason: unknown) => {
             if (slot.dead) return;
             slot.dead = true;
-            pool.jobs.removeOwner(slot);
-            pool.slots.splice(pool.slots.indexOf(slot), 1);
-            pool.cursor %= Math.max(1, pool.slots.length);
+            clearTimeout(slot.idleTimer);
+            ready.reject(failure('WORKER_EXIT'));
+            this.slots.splice(this.slots.indexOf(slot), 1);
+            this.cursor %= Math.max(1, this.slots.length);
             this.settle(slot, undefined, failure('WORKER_EXIT', String(reason)));
-            void slot.worker.terminate();
+            void worker.terminate();
+            if (!this.stopping && slot.initialized && slot.mayReplace && !this.slots.length) {
+                try { this.spawn(false); } catch { /* next demand retries */ }
+            }
         };
-        slot.worker.on('error', died);
-        slot.worker.on('exit', code => died(`worker exited (${code})`));
+        worker.on('error', died);
+        worker.on('exit', code => died(`worker exited (${code})`));
         return slot;
     }
-
     private settle(slot: Slot, value?: unknown, error?: unknown): void {
         const job = slot.job;
-        if (job) {
-            slot.job = undefined;
-            this.active--;
-            if (error) job.reject(error); else job.resolve(value);
-        }
-        if (this.stopping) { if (!this.active) this.finish?.(); }
-        else this.drain();
-    }
-
-    private drain(): void {
-        const entries = [...this.pools];
-        for (let count = 0; count < entries.length; count++) {
-            const index = this.cursor++ % entries.length;
-            const [group, pool] = entries[index];
-            const job = pool.queue[0];
+        slot.job = undefined;
+        if (job) { if (error) job.reject(error); else job.resolve(value); }
+        if (this.stopping) { if (!this.slots.some(slot => slot.job)) this.finish?.(); return; }
+        while (this.queue.length) {
             // Remove before dispatch: postMessage clone failures may settle synchronously.
-            if (job) {
-                pool.queue.shift();
-                if (!this.dispatch(group, pool, job)) pool.queue.unshift(job);
-            }
+            const next = this.queue.shift()!;
+            if (!this.dispatch(next)) { this.queue.unshift(next); break; }
         }
+        if (slot.dead || slot.job) return;
+        clearTimeout(slot.idleTimer);
+        slot.idleTimer = setTimeout(() => {
+            if (slot.dead || slot.job || this.slots.length <= 1) return;
+            slot.dead = true;
+            this.slots.splice(this.slots.indexOf(slot), 1);
+            this.cursor %= Math.max(1, this.slots.length);
+            void slot.worker.terminate();
+        }, this.options.idleMs);
+        slot.idleTimer.unref?.();
     }
-
     shutdown(): Promise<void> {
         if (this.stopped) return this.stopped;
         this.stopping = true;
-        for (const pool of this.pools.values()) for (const job of pool.queue.splice(0)) {
-            clearTimeout(job.timer); job.reject(failure('SHUTDOWN'));
+        for (const job of this.queue.splice(0)) { clearTimeout(job.timer); job.reject(failure('SHUTDOWN')); }
+        for (const slot of this.slots) {
+            slot.ready.reject(failure('SHUTDOWN'));
+            if (slot.job?.task) this.cancel(slot.job.task.jobId);
         }
         this.stopped = (async () => {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            if (this.active) await new Promise<void>(resolve => {
-                this.finish = resolve;
-                timer = setTimeout(resolve, this.options.shutdownMs);
-            });
-            clearTimeout(timer);
-            for (const pool of this.pools.values()) for (const slot of [...pool.slots]) {
-                slot.dead = true;
-                pool.jobs.removeOwner(slot);
-                this.settle(slot, undefined, failure('SHUTDOWN'));
-                // Do not await termination: shutdown has an absolute upper bound.
-                void slot.worker.terminate();
-            }
+            const deadline = Promise.withResolvers<void>();
+            const timer = setTimeout(deadline.resolve, this.options.shutdownMs);
+            try {
+                if (this.slots.some(slot => slot.job)) {
+                    const drained = Promise.withResolvers<void>();
+                    this.finish = drained.resolve;
+                    await Promise.race([drained.promise, deadline.promise]);
+                }
+                const exits = this.slots.map(slot => {
+                    slot.dead = true;
+                    clearTimeout(slot.idleTimer);
+                    this.settle(slot, undefined, failure('SHUTDOWN'));
+                    return slot.worker.terminate();
+                });
+                this.slots = [];
+                // Native terminate resolves on exit. Drain + termination share one deadline.
+                await Promise.race([Promise.allSettled(exits), deadline.promise]);
+            } finally { clearTimeout(timer); this.finish = undefined; }
         })();
         return this.stopped;
     }

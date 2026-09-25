@@ -1,7 +1,7 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, utilityProcess } from 'electron';
+import { once } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { ThreadHost } from '../../electron/thread/host.ts';
 import { registerIpcModules } from '../../electron/ipc/register.ts';
@@ -25,27 +25,97 @@ app.whenReady().then(async () => {
         await call(renderer);
         await call('fixture.ready()');
     };
+    let diagnosticId = 0;
+    const snapshotPools = () => Promise.all([...(host as unknown as {
+        modules: Map<string, { current?: Electron.UtilityProcess }>;
+    }).modules].map(([group, module]) => new Promise<{ group: string; pid?: number; workers: number; active: number; queued: number }>((resolve, reject) => {
+        const child = module.current;
+        if (!child) { reject(new Error(`missing utility ${group}`)); return; }
+        const request = ++diagnosticId;
+        const received = (data: { kind?: string; request?: number; workers: number; active: number; queued: number }) => {
+            if (data.kind !== 'fixture-stats' || data.request !== request) return;
+            clearTimeout(timer); child.off('message', received);
+            resolve({ group, pid: child.pid, workers: data.workers, active: data.active, queued: data.queued });
+        };
+        const timer = setTimeout(() => { child.off('message', received); reject(new Error(`stats timed out: ${group}`)); }, 3000);
+        child.on('message', received);
+        child.postMessage({ kind: 'fixture-stats', request });
+    })));
     const killUtility = () => {
-        const metric = app.getAppMetrics().find(m => m.name === 'wali-thread');
+        const metric = app.getAppMetrics().find(m => m.name === 'wali-probe');
         if (!metric) throw new Error('utility metric missing');
         process.kill(metric.pid, 'SIGKILL');
     };
     try {
+        const booting = utilityProcess.fork(path.join(__dirname.replace(/\.asar([\\/])/, '.asar.unpacked$1'), 'thread-utility.cjs'),
+            ['probe', 'startup-shutdown-fixture'], { serviceName: 'wali-startup-shutdown' });
+        let stopped = false;
+        booting.on('message', message => { if (message?.kind === 'stopped') { stopped = true; booting.kill(); } });
+        const signal = AbortSignal.timeout(3000);
+        try {
+            await Promise.all([once(booting, 'exit', { signal }), once(booting, 'spawn', { signal }).then(() => booting.postMessage({ kind: 'shutdown' }))]);
+            if (!stopped) throw new Error('shutdown during startup must acknowledge cleanup, not fail initialization');
+            console.log('STARTUP_SHUTDOWN_PASS');
+        } finally { booting.kill(); }
         await open();
+        const hookStates = await call('fixture.hookStateChanges()');
+        const nativeSubscriptions = await call('fixture.nativeDuplicateSubscriptions()');
+        console.log('REVIEW_REGRESSIONS', { hookStates, nativeSubscriptions });
+        if (!['queued', 'running', 'cancelling', 'cancelled'].every(state => hookStates.includes(state)))
+            throw new Error(`useJob did not render task state changes: ${hookStates}`);
+        if (nativeSubscriptions.before !== 2 || nativeSubscriptions.after !== 3)
+            throw new Error(`native subscriptions are not independent: ${JSON.stringify(nativeSubscriptions)}`);
+        console.log('DELAYED_ACCEPTANCE', await call('fixture.delayedAcceptance()'));
+        console.log('OVERSIZED_RESULT', await call('fixture.oversizedResult()'));
+        const hook = await call('fixture.hookLifecycle()');
+        const wrongIdentity = await call('fixture.hookIdentity()');
+        console.log('HOOK_LIFECYCLE', { ...hook, wrongIdentity });
+        if (!hook.lateSubscriptionRejected || wrongIdentity !== 0) throw new Error('Hook scope/identity leaked across lifecycle');
+        console.log('PAGE_REMOUNT', await call('fixture.pageRemount()'));
+        console.log('PENDING_PAGE_UNMOUNT', await call('fixture.pendingPageUnmount()'));
+        const second = new BrowserWindow({ show: false, webPreferences: {
+            preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true,
+        } });
+        host.attach(second.webContents);
+        try {
+            await second.loadFile(path.join(__dirname, 'index.html'));
+            await second.webContents.executeJavaScript(renderer);
+            const jobId = await call('fixture.startObserved()');
+            await second.webContents.executeJavaScript(`fixture.observe(${JSON.stringify(jobId)})`);
+            await sleep(150);
+            const count = await second.webContents.executeJavaScript('fixture.observationCount()');
+            if (count <= 0) throw new Error('second renderer did not receive shared task stream');
+            second.destroy();
+            console.log('MULTI_RENDERER', { detached: count, remaining: await call('fixture.finishObserved()') });
+        } finally { if (!second.isDestroyed()) second.destroy(); }
+        const names = app.getAppMetrics().map(metric => metric.name);
+        for (const group of ['probe', 'stream', 'automation']) {
+            if (!names.includes(`wali-${group}`)) throw new Error(`missing per-module utility: ${group}; ${names}`);
+        }
+        for (const group of ['app', 'shell', 'legacy']) {
+            if (names.includes(`wali-${group}`)) throw new Error(`main module forked utility: ${group}`);
+        }
+        console.log('MODULE_UTILITIES', names.filter(name => name?.startsWith('wali-')));
         const lag = monitorEventLoopDelay({ resolution: 10 });
         lag.enable();
-        const load = await call('fixture.load()');
+        const loading = call('fixture.load()');
+        const pools = [];
+        for (let sample = 0; sample < 4; sample++) { await sleep(40); pools.push(await snapshotPools()); }
+        const load = await loading;
         lag.disable();
-        console.log('THREAD_LOAD', JSON.stringify({ ...load, mainLoopMs: { max: lag.max / 1e6, p99: lag.percentile(99) / 1e6 } }));
+        if (!pools.some(snapshot => snapshot.some(pool => pool.group === 'probe' && pool.workers === 10 && pool.queued > 0)))
+            throw new Error('stress did not exercise the real utility pool and queue');
+        if (pools.flat().some(pool => pool.workers > 10 || pool.queued > 50)) throw new Error('pool bounds exceeded');
+        console.log('THREAD_LOAD', JSON.stringify({ ...load, pools, mainLoopMs: { max: lag.max / 1e6, p99: lag.percentile(99) / 1e6 } }));
         console.log('WORKER_CRASH', await call('fixture.workerCrash()'));
         const before = await call('fixture.beginRefresh()');
         await open();
-        console.log('REFRESH', JSON.stringify(await call(`fixture.afterRefresh(${before})`)));
+        console.log('REFRESH', JSON.stringify(await call(`fixture.afterRefresh(${JSON.stringify(before)})`)));
         await call('fixture.beginUtilityCrash()');
         await sleep(100);
         killUtility();
         console.log('UTILITY_CRASH', await call('fixture.afterUtilityCrash()'));
-        const capacity = Math.min(20, Math.max(1, Math.floor(Math.max(1, availableParallelism() - 1) / 2)));
+        const capacity = 10;
         console.log('QUEUE_TIMEOUT', JSON.stringify(await call(`fixture.queueTimeout(${capacity})`)));
         killUtility();
         await sleep(500);

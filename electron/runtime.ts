@@ -4,7 +4,7 @@ import { shell } from "electron";
 /**
  * 主进程运行时里到处都要用的东西。
  *
- * 单独放一个文件是为了**避免循环 import**：service/*.ipc.ts 需要 isDev / openExternal，
+ * 单独放一个文件是为了**避免循环 import**：service/*.main.ts 需要 isDev / openExternal，
  * 而它们是由 electron/ipc/register.ts 加载的、register.ts 又被 electron/main.ts 加载 ——
  * 如果这些东西留在 main.ts 里，就会绕回 main.ts 形成环。
  */

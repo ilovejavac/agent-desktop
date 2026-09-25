@@ -1,7 +1,7 @@
 import { BrowserWindow } from "electron";
 
 import { channelOf } from "./channel.ts";
-import type { MainEvents } from "~/ipc.modules.gen.ts";
+import type { MainEvents } from '~/service.generated.ts';
 
 /**
  * 主进程侧的**发布**入口。
@@ -9,8 +9,9 @@ import type { MainEvents } from "~/ipc.modules.gen.ts";
  * 事件名和 payload 类型都来自 service/<分组>.events.ts（经生成物聚合），
  * 所以这里一个字符串都不用写：
  *
- *     emit.automation.item({ jobId, index, text });
- *     emit.automation.done({ jobId, total, elapsedMs });
+ *     emit.<main模块>.<事件名>(payload);
+ *
+ * 业务模块统一从 electron/service.ts 导入 emit，由构建器按 .main.ts/.worker.ts 后缀选择发送器；task 私有流由 job.events 接收。
  *
  * 渲染层对应的是 src/shared/lib/ipc.ts 的 `events.<分组>.<事件名>(listener)`。
  *
@@ -18,7 +19,7 @@ import type { MainEvents } from "~/ipc.modules.gen.ts";
  * 事件里也叫 `item` 也不冲突（一个是 `<分组>:item:ipc`）。
  *
  * 为什么事件要单独声明、不能像命令那样自动推导：
- * 命令的方向是"渲染层注册 handler → 主进程调用"，注册这一步本身就是清单；
+ * 命令由主进程注册 handler、渲染层调用，注册这一步本身就是清单；
  * 事件是反过来的，主进程任意时刻都能发，没有"注册"这个天然清单，
  * 所以需要一份显式契约（service/<分组>.events.ts）。
  */

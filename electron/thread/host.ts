@@ -1,94 +1,91 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { once, setMaxListeners } from 'node:events';
 import { ipcMain, MessageChannelMain, utilityProcess } from 'electron';
 import type { UtilityProcess, WebContents } from 'electron';
+import { threadGroups } from '~/service.generated.ts';
+import { ModuleProcess } from './process-lifecycle.ts';
 
-/** Lifecycle/control plane only. Never receives business requests or individual events. */
+interface Client { contents: WebContents; nonces: Map<string, string> }
+/** Main only owns processes and transfers ports; no business message handlers. */
 export class ThreadHost {
-    private child?: UtilityProcess;
-    private ready = false;
+    private modules = new Map<string, ModuleProcess<UtilityProcess>>();
+    private clients = new Map<number, Client>();
     private stopping = false;
     private stopped?: Promise<void>;
-    private restart?: ReturnType<typeof setTimeout>;
-    private clients = new Map<number, { contents: WebContents; nonce?: string }>();
-    private readonly request = (event: Electron.IpcMainEvent, nonce: unknown) => {
+    private readonly request = (event: Electron.IpcMainEvent, group: unknown, nonce: unknown) => {
         const client = this.clients.get(event.sender.id);
-        if (!client || event.senderFrame !== event.sender.mainFrame || typeof nonce !== 'string' || nonce.length > 128) return;
-        client.nonce = nonce;
-        this.connect(client);
+        if (!client || event.senderFrame !== event.sender.mainFrame || typeof group !== 'string' ||
+            !this.modules.has(group) || typeof nonce !== 'string' || nonce.length > 128) return;
+        client.nonces.set(group, nonce);
+        void this.connect(group, client, nonce);
     };
     constructor(private directory: string) {
         this.directory = directory.replace(/\.asar([\\/])/, '.asar.unpacked$1');
+        for (const group of threadGroups) this.modules.set(group, new ModuleProcess(
+            (ready, exit) => {
+                const child = utilityProcess.fork(path.join(this.directory, 'thread-utility.cjs'), [group, randomUUID()], { serviceName: `wali-${group}` });
+                child.on('message', message => { if (message?.kind === 'ready') ready(); });
+                child.once('exit', exit);
+                return child;
+            }, () => {
+                for (const client of this.clients.values()) {
+                    const nonce = client.nonces.get(group);
+                    if (nonce && !client.contents.isDestroyed()) client.contents.send('wali:thread-disconnected', { group, nonce });
+                }
+            }, child => child.kill(),
+        ));
     }
-
     start(): void {
         ipcMain.on('wali:thread-connect', this.request);
-        this.spawn();
-    }
-    private spawn(): void {
-        if (this.stopping) return;
-        try {
-            const child = utilityProcess.fork(path.join(this.directory, 'thread-utility.cjs'), [], { serviceName: 'wali-thread' });
-            this.child = child;
-            child.on('message', message => {
-                if (child !== this.child || message?.kind !== 'ready' || this.stopping) return;
-                this.ready = true;
-                console.log('[thread] ready', JSON.stringify(message));
-                for (const client of this.clients.values()) this.connect(client);
-            });
-            child.once('exit', () => {
-                if (child !== this.child) return;
-                this.child = undefined;
-                this.ready = false;
-                for (const { contents, nonce } of this.clients.values()) if (!contents.isDestroyed() && nonce) {
-                    contents.send('wali:thread-disconnected', nonce);
-                }
-                if (!this.stopping) this.restart = setTimeout(() => this.spawn(), 250);
-            });
-        } catch (error) {
-            console.error('[thread] failed to start', error);
-            if (!this.stopping) this.restart = setTimeout(() => this.spawn(), 1000);
-        }
+        for (const module of this.modules.values()) void module.start().catch(error => console.error('[thread:start]', error));
     }
     attach(contents: WebContents): void {
-        const client = { contents, nonce: undefined as string | undefined };
+        const client: Client = { contents, nonces: new Map() };
         this.clients.set(contents.id, client);
-        contents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-            if (!mainFrame || inPlace) return;
-            client.nonce = undefined;
-            this.child?.postMessage({ kind: 'detach', id: contents.id });
-        });
-        contents.once('destroyed', () => {
-            this.clients.delete(contents.id);
-            this.child?.postMessage({ kind: 'detach', id: contents.id });
-        });
+        const detach = () => {
+            client.nonces.clear();
+            // Detach only this renderer. The app-owned tasks keep running in their utility.
+            for (const module of this.modules.values()) {
+                try { module.current?.postMessage({ kind: 'detach', id: contents.id }); } catch { /* process exited */ }
+            }
+        };
+        contents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) detach(); });
+        contents.once('destroyed', () => { detach(); this.clients.delete(contents.id); });
     }
-    private connect(client: { contents: WebContents; nonce?: string }): void {
-        if (!this.ready || !this.child || this.stopping || !client.nonce || client.contents.isDestroyed()) return;
-        const { port1, port2 } = new MessageChannelMain();
+    private async connect(group: string, client: Client, nonce: string): Promise<void> {
         try {
-            this.child.postMessage({ kind: 'connect', id: client.contents.id }, [port1]);
-            client.contents.postMessage('wali:thread-port', client.nonce, [port2]);
-        } catch (error) {
-            port1.close(); port2.close();
-            console.error('[thread] port handoff failed', error);
-            client.contents.send('wali:thread-disconnected', client.nonce);
+            const child = await this.modules.get(group)!.start();
+            if (this.stopping || client.nonces.get(group) !== nonce || client.contents.isDestroyed()) return;
+            const { port1, port2 } = new MessageChannelMain();
+            try {
+                child.postMessage({ kind: 'connect', id: client.contents.id, nonce }, [port1]);
+                client.contents.postMessage('wali:thread-port', { group, nonce }, [port2]);
+            } catch (error) { port1.close(); port2.close(); throw error; }
+        } catch {
+            if (!client.contents.isDestroyed() && client.nonces.get(group) === nonce) {
+                client.contents.send('wali:thread-disconnected', { group, nonce });
+            }
         }
     }
     shutdown(): Promise<void> {
         if (this.stopped) return this.stopped;
         this.stopping = true;
-        this.ready = false;
-        clearTimeout(this.restart);
         ipcMain.off('wali:thread-connect', this.request);
-        const child = this.child;
-        this.stopped = new Promise(resolve => {
-            if (!child) { resolve(); return; }
-            const finish = () => { clearTimeout(timer); child.kill(); resolve(); };
-            const timer = setTimeout(finish, 10_000);
-            child.once('exit', () => { clearTimeout(timer); resolve(); });
-            child.on('message', message => { if (message?.kind === 'stopped') finish(); });
-            try { child.postMessage({ kind: 'shutdown' }); } catch { finish(); }
-        });
+        const signal = AbortSignal.timeout(10_000);
+        setMaxListeners(Math.max(10, this.modules.size), signal);
+        this.stopped = Promise.all([...this.modules.values()].map(async module => {
+            const child = module.stop();
+            if (!child) return undefined;
+            const stopped = (message: { kind?: string }) => { if (message?.kind === 'stopped') child.kill(); };
+            child.on('message', stopped);
+            // Native once handles listener cleanup. A stopped ACK is not an OS exit.
+            const exited = once(child, 'exit', { signal });
+            try { child.postMessage({ kind: 'shutdown' }); } catch { child.kill(); }
+            try { await exited; } catch { child.kill(); }
+            finally { child.off('message', stopped); }
+            return undefined;
+        })).then(() => {});
         return this.stopped;
     }
 }

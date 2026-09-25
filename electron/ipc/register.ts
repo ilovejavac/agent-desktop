@@ -2,10 +2,11 @@ import { ipcMain } from "electron";
 
 import { SLOW_HANDLER_WARN_MS } from "../diagnostics.ts";
 import { IPC_CHANNEL_PATTERN, channelOf } from "./channel.ts";
-import { modules } from "~/ipc.modules.gen.ts";
+import { modules } from "~/service.generated.ts?main";
+import { isTask } from '../thread/contract.ts';
 
 /**
- * 把 service/*.ipc.ts 扫描出来的所有方法注册成 ipcMain.handle。
+ * 把 service/*.main.ts 扫描出来的所有方法注册成 ipcMain.handle。
  *
  * 通道名 = `${分组}:${方法}:ipc`，与渲染层 src/shared/lib/ipc.ts 的
  * `desktop.<分组>.<方法>()` 一一对应。
@@ -30,11 +31,12 @@ export function registerIpcModules(): string[] {
     for (const [group, handlers] of Object.entries(modules as HandlerTable)) {
         if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
             throw new Error(
-                `[ipc] service/${group}.ipc.ts 的 export default 必须是一个对象（当前是 ${Array.isArray(handlers) ? "数组" : typeof handlers}）`,
+                `[ipc] service/${group}.main.ts 的 export default 必须是一个对象（当前是 ${Array.isArray(handlers) ? "数组" : typeof handlers}）`,
             );
         }
 
         for (const [methodName, impl] of Object.entries(handlers)) {
+            if (isTask(impl)) throw new Error(`MAIN_TASK_FORBIDDEN: ${group}.${methodName}`);
             if (typeof impl !== "function") {
                 throw new Error(
                     `[ipc] ${group}.${methodName} 不是函数（${typeof impl}），只有函数才会被注册为命令`,

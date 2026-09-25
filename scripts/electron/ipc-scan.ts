@@ -4,41 +4,11 @@ import process from "node:process";
 import ts from "typescript";
 
 import { MODULE_NAME_PATTERN } from "../../electron/ipc/channel.ts";
-import { IPC_MODULES_GEN, ROOT, SERVICE_DIR } from "./paths.ts";
+import { SERVICE_GENERATED, ROOT, SERVICE_DIR } from "./paths.ts";
 
-/**
- * IPC 自动扫描 —— 唯一的"约定"都在这个文件里。
- *
- * **两类**文件，都放 service/ 下（子目录会一起扫），文件名决定分组名：
- *
- *   ① service/<group>.ipc.ts        命令（渲染层 → 主进程）
- *        export default { 方法名: 实现 }
- *        通道 `${group}:${方法名}`
- *        主进程注册后，渲染层：await desktop.<group>.<方法名>(...)
- *
- *   ② service/<group>.events.ts     事件（主进程 → 渲染层），可选
- *        export type Events = { 事件名: payload 类型 }     （只有类型，没有运行时导出）
- *        消息 `${group}:${事件名}`
- *        主进程：emit.<group>.<事件名>(payload)
- *        渲染层：events.<group>.<事件名>((payload) => ...)
- *
- * 两类文件可以同名（同一个 group 既发命令又发事件），这不算冲突。
- *
- * 生成物在**项目根目录**的 ipc.modules.gen.ts：
- *   - 主进程 import 它拿运行时值（收集到的 export default 对象）
- *   - 渲染层 import type 它拿类型（命令签名 + 事件 payload）
- *   - 它是 gitignore 的，由这个文件生成；service/ 里不出现任何生成物
- *
- * 于是新增一个 IPC 只需要在 service/ 下建**一个**文件，electron/ 和 preload 都不用改。
- *
- * 注意：service/*.ts 的顶层代码在主进程启动时就会执行（被生成物的顶层 import）。
- * 重活别写在顶层，放进函数里或做惰性初始化。
- *
- * 这个文件跑在 Node 里（被 scripts/electron/{ipc-plugin,shared}.ts 引入，
- * 也会被 `bun scripts/electron/ipc-scan.ts` 直接执行），不会被打进主进程产物。
- */
-
-const IPC_SUFFIX = ".ipc.ts";
+/** File suffix selects execution; Events inherit the owning module's transport. */
+const MAIN_SUFFIX = '.main.ts';
+const WORKER_SUFFIX = '.worker.ts';
 const EVENTS_SUFFIX = ".events.ts";
 
 /** 稳定的字典序比较（ASCII，与 locale 无关，保证生成物可复现） */
@@ -47,15 +17,15 @@ const byPath = (a: string, b: string): number => Number(a > b) - Number(a < b);
 export interface ScannedFile {
     /** 文件名去掉后缀 */
     moduleName: string;
-    mode?: "thread" | "direct";
+    mode?: "thread" | "main";
     /** 绝对路径 */
     file: string;
-    /** 相对生成物所在目录的 import 说明符，如 "./service/app.ipc.ts" */
+    /** Import path via the root alias. */
     specifier: string;
 }
 
 export interface IpcScanResult {
-    /** service/*.ipc.ts —— 命令 */
+    /** service/*.main.ts and *.worker.ts —— 命令 */
     modules: ScannedFile[];
     /** service/*.events.ts —— 事件契约 */
     events: ScannedFile[];
@@ -97,30 +67,29 @@ function scanKind(files: string[], suffix: string, kindLabel: string): ScannedFi
         // 这样生成物被挪位置也不会失效。别名在 tsconfig / vite / esbuild 三处都配了。
         const relativeToRoot = path.relative(ROOT, file).split(path.sep).join("/");
         const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-        const marker = suffix === IPC_SUFFIX ? 'thread' : 'defineThreadEvents';
-        const names = new Set<string>();
-        for (const node of source.statements) {
-            if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) &&
-                node.moduleSpecifier.text.replace(/\.ts$/, '') === '~/electron/thread/contract') {
-                const bindings = node.importClause?.namedBindings;
-                if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
-                    if ((item.propertyName ?? item.name).text === marker) names.add(item.name.text);
-                }
-            }
+        if (suffix === EVENTS_SUFFIX) {
+            const exported = source.statements.some(node =>
+                ((ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) &&
+                    node.name.text === 'Events' && node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) ||
+                (ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause) &&
+                    node.exportClause.elements.some(element => element.name.text === 'Events')));
+            if (!exported) throw new Error(`[ipc:scan] ${relative}: export type Events (or export interface Events) is required`);
+            found.push({ moduleName, file, specifier: `~/${relativeToRoot}` });
+            continue;
         }
-        const marked = source.statements.some(node => ts.isExportAssignment(node) && !node.isExportEquals &&
-            ts.isCallExpression(node.expression) && ts.isIdentifier(node.expression.expression) &&
-            names.has(node.expression.expression.text));
-        if (names.size && !marked) throw new Error(`[ipc:scan] ${relative}: use export default ${marker}(...) directly; refusing an ambiguous main route`);
-        found.push({ moduleName, file, specifier: `~/${relativeToRoot}`,
-            ...(marked ? { mode: suffix === IPC_SUFFIX ? 'thread' as const : 'direct' as const } : {}) });
+        if (source.statements.some(node => ts.isImportDeclaration(node) && node.importClause?.namedBindings &&
+            ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding =>
+                (binding.propertyName ?? binding.name).text === 'main'))) {
+            throw new Error(`[ipc:scan] ${relative}: main(...) was removed; use a .main.ts file with a plain default object`);
+        }
+        found.push({ moduleName, file, specifier: `~/${relativeToRoot}`, mode: suffix === MAIN_SUFFIX ? 'main' : 'thread' });
     }
 
     return found;
 }
 
 /**
- * 扫描 service/ 下的 *.ipc.ts 与 *.events.ts。
+ * 扫描 service/ 下的 *.main.ts / *.worker.ts 与 *.events.ts。
  *
  * 同类文件重名会直接抛错（不做静默覆盖）：分组名就是文件名，
  * 两个文件同名意味着通道名撞车，谁覆盖谁都是隐藏 bug。
@@ -132,74 +101,67 @@ export function scanIpc(serviceDir = SERVICE_DIR): IpcScanResult {
     collectFiles(serviceDir, files);
     files.sort(byPath);
 
-    return {
-        modules: scanKind(files, IPC_SUFFIX, "命令"),
-        events: scanKind(files, EVENTS_SUFFIX, "事件"),
-    };
+    const obsolete = files.find(file => file.endsWith('.ipc.ts'));
+    if (obsolete) throw new Error(`[ipc:scan] obsolete service file: ${path.relative(ROOT, obsolete)}; rename to .main.ts or .worker.ts`);
+    const modules = [...scanKind(files, MAIN_SUFFIX, '命令'), ...scanKind(files, WORKER_SUFFIX, '命令')].sort((a, b) => byPath(a.file, b.file));
+    const owners = new Set<string>();
+    for (const module of modules) {
+        if (owners.has(module.moduleName)) throw new Error(`[ipc:scan] duplicate module: ${module.moduleName} (.main.ts and .worker.ts cannot coexist)`);
+        owners.add(module.moduleName);
+    }
+    const events = scanKind(files, EVENTS_SUFFIX, "事件");
+    for (const event of events) {
+        const owner = modules.find(module => module.moduleName === event.moduleName);
+        if (!owner) throw new Error(`[ipc:scan] orphan event module: ${event.moduleName}`);
+        event.mode = owner.mode;
+    }
+    return { modules, events };
 }
 
-/** 生成 ipc.modules.gen.ts 的内容 */
-export function renderIpcModulesFile(scanned: IpcScanResult = scanIpc()): string {
-    const imports = scanned.modules.flatMap((m, i) => m.mode === 'thread' ? [] : [`import m${i} from ${JSON.stringify(m.specifier)};`]).join("\n");
-    const entries = scanned.modules.flatMap((m, i) => m.mode === 'thread' ? [] : [`    ${JSON.stringify(m.moduleName)}: m${i},`]).join("\n");
-    const types = scanned.modules.map(m => `    ${JSON.stringify(m.moduleName)}: typeof import(${JSON.stringify(m.specifier)}).default;`).join('\n');
-    const eventEntries = scanned.events
-        .map((e) => `    ${JSON.stringify(e.moduleName)}: ${e.mode === 'direct' ? `import('~/electron/thread/contract.ts').DirectPayloads<typeof import(${JSON.stringify(e.specifier)}).default>` : `import(${JSON.stringify(e.specifier)}).Events`};`)
-        .join("\n");
-
-    return `// ⚠️ 本文件由 scripts/electron/ipc-scan.ts 自动生成，不要手改（改完跑下一行的命令）
-//    bun scripts/electron/ipc-scan.ts
-//
-// 新增一个 IPC：在 service/ 下建一个文件，electron/ 与 preload 都不用改。
-//   service/<group>.ipc.ts      export default { 方法名: 实现 }        → desktop.<group>.<方法名>()
-//   service/<group>.events.ts   export type Events = { 事件名: 类型 }  → emit / events.<group>.<事件名>
-
+/** One physical file. esbuild query views expose implementations only to their owning entry. */
+export function renderServiceFile(scanned: IpcScanResult = scanIpc(), suffix = ''): string {
+    if (!['', '?main', '?worker'].includes(suffix)) throw new Error(`Unknown service view: ${suffix}`);
+    const native = scanned.modules.filter(m => m.mode === 'main');
+    const workers = scanned.modules.filter(m => m.mode === 'thread');
+    const direct = scanned.events.filter(e => e.mode === 'thread').map(e => e.moduleName);
+    const imports = suffix === '?main' ? native.map((m, i) => `import m${i} from ${JSON.stringify(m.specifier)};`).join('\n') : '';
+    const modules = suffix === '?main' ? `export const modules = {\n${native.map((m, i) => `    ${JSON.stringify(m.moduleName)}: m${i},`).join('\n')}\n};` :
+        `export declare const modules: Pick<IpcModules, ${native.map(m => JSON.stringify(m.moduleName)).join(' | ') || 'never'}>;`;
+    const loaders = suffix === '?worker' ? `export const loaders: Record<string, () => Promise<{ default: Handlers }>> = {\n${workers.map(m => `    ${JSON.stringify(m.moduleName)}: () => import(${JSON.stringify(m.specifier)}),`).join('\n')}\n};` :
+        'export declare const loaders: Record<string, () => Promise<{ default: Handlers }>>;';
+    return `// Generated by scripts/electron/ipc-scan.ts. Do not edit.
+// Default import: types + routing only (safe in renderer/main/utility).
+// ?main / ?worker: build-time implementation views; no extra files are written.
 ${imports}
-
-export const modules = {
-${entries}
+type Handlers = Record<string, (...args: any[]) => unknown>;
+type ServiceModules<T extends Record<string, Handlers>> = T;
+// The file suffix selects transport, but cannot make task(...) legal in native main.
+import type { Task } from '~/electron/thread/contract.ts';
+type MainMethods<T> = { [K in keyof T]: T[K] extends Task ? never : T[K] };
+type MainOnly<T extends MainMethods<T>> = T;
+export type IpcModules = ServiceModules<{
+${scanned.modules.map(m => `    ${JSON.stringify(m.moduleName)}: ${m.mode === 'main' ? `MainOnly<` : ''}typeof import(${JSON.stringify(m.specifier)}).default${m.mode === 'main' ? '>' : ''};`).join('\n')}
+}>;
+export type IpcEvents = {
+${scanned.events.map(e => `    ${JSON.stringify(e.moduleName)}: import(${JSON.stringify(e.specifier)}).Events;`).join('\n')}
 };
-
-/** 渲染层用的命令类型：每个分组、每个方法的入参和返回值 */
-export type IpcModules = {
-${types}
-};
-export type DirectEventGroups = ${scanned.events.filter(e => e.mode === 'direct').map(e => JSON.stringify(e.moduleName)).join(' | ') || 'never'};
+export type DirectEventGroups = ${direct.map(name => JSON.stringify(name)).join(' | ') || 'never'};
 export type DirectEvents = Pick<IpcEvents, DirectEventGroups>;
 export type MainEvents = Omit<IpcEvents, DirectEventGroups>;
-
-/**
- * 事件契约（来自 service/ 下的 *.events.ts）。
- *
- * 两端都从这里推导：主进程 emit.<分组>.<事件名>(payload)、
- * 渲染层 events.<分组>.<事件名>((payload) => ...)。
- * 事件名写错、payload 字段读错，都是编译错误。
- */
-export type IpcEvents = {
-${eventEntries}
-};
+export const threadGroups: readonly string[] = ${JSON.stringify(workers.map(m => m.moduleName))};
+export const directGroups: readonly string[] = ${JSON.stringify(direct)};
+${modules}
+${loaders}
 `;
 }
 
-export function renderRoutes(scanned = scanIpc()): string {
-    return `// Generated: pure routing data, safe for renderer/main.\nexport const threadGroups: readonly string[] = ${JSON.stringify(scanned.modules.filter(m => m.mode === 'thread').map(m => m.moduleName))};\nexport const directGroups: readonly string[] = ${JSON.stringify(scanned.events.filter(m => m.mode === 'direct').map(m => m.moduleName))};\n`;
-}
-
-export function renderWorkers(scanned = scanIpc()): string {
-    return `// Generated: ONLY imported by worker entry.\nexport const loaders: Record<string, () => Promise<{ default: Record<string, (...args: any[]) => unknown> }>> = {\n${scanned.modules.filter(m => m.mode === 'thread').map(m => `${JSON.stringify(m.moduleName)}: () => import(${JSON.stringify(m.specifier)}),`).join('\n')}\n};\n`;
-}
-
-/**
- * 把生成物写到磁盘。
- *
- * esbuild 打包时会用**当场重新扫描**的内容覆盖它（见 ipc-plugin.ts），
- * 写盘是为了 tsc / 编辑器 / `bun run build` 能读到。
- */
-export function writeIpcModulesFile(): IpcScanResult {
+export function writeServiceFile(): IpcScanResult {
     const scanned = scanIpc();
-    fs.writeFileSync(IPC_MODULES_GEN, renderIpcModulesFile(scanned));
-    fs.writeFileSync(path.join(ROOT, 'ipc.routes.gen.ts'), renderRoutes(scanned));
-    fs.writeFileSync(path.join(ROOT, 'ipc.workers.gen.ts'), renderWorkers(scanned));
+    fs.writeFileSync(SERVICE_GENERATED, renderServiceFile(scanned));
+    // Retire only generator-owned legacy outputs, never user-written service files.
+    for (const legacy of ['ipc.modules.gen.ts', 'ipc.routes.gen.ts', 'ipc.workers.gen.ts']) {
+        fs.rmSync(path.join(ROOT, legacy), { force: true });
+    }
     return scanned;
 }
 
@@ -230,9 +192,9 @@ const isMain = (import.meta as ImportMeta & { main?: boolean }).main === true;
 
 if (isMain) {
     try {
-        const scanned = writeIpcModulesFile();
+        const scanned = writeServiceFile();
         const names = (list: ScannedFile[]): string => list.map((m) => m.moduleName).join(", ") || "（无）";
-        console.log(`[ipc:scan] 已生成 ${path.relative(ROOT, IPC_MODULES_GEN)}`);
+        console.log(`[ipc:scan] 已生成 ${path.relative(ROOT, SERVICE_GENERATED)}`);
         console.log(`  命令 ${scanned.modules.length} 个分组: ${names(scanned.modules)}`);
         console.log(`  事件 ${scanned.events.length} 个分组: ${names(scanned.events)}`);
     } catch (error) {

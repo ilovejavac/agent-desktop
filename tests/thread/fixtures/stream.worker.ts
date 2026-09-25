@@ -1,8 +1,7 @@
-import { thread } from '~/electron/thread/contract.ts';
-import { emit } from '~/electron/thread/events.ts';
+import { emit } from '~/electron/service.ts';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 let completed = 0;
-export default thread({
+export default {
     start(count: number, interval: number) {
         // Intentionally detached; business catches failures and owns status recovery.
         void (async () => {
@@ -16,4 +15,4 @@ export default thread({
         return 'started';
     },
     status() { return completed; },
-});
+};

@@ -1,44 +1,145 @@
 import { test, expect } from 'bun:test';
 import { build } from 'esbuild';
 import { Worker } from 'node:worker_threads';
+import { deserialize } from 'node:v8';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Scheduler } from '../../electron/thread/pool.ts';
+import { TaskStream } from '../../electron/thread/task-stream.ts';
+import { ipcModulesPlugin, registerServiceResolver } from '../../scripts/electron/ipc-plugin.ts';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-test('real automation: start on w1, cancel on w2, observe stream stop', async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-cancel-'));
-    const entry = path.join(directory, 'worker.cjs');
-    await build({ stdin: { resolveDir: process.cwd(), contents: `
-        import { parentPort, threadId } from 'node:worker_threads';
-        import automation from './service/automation.ipc.ts';
-        parentPort.on('message', async message => {
-            if (message.kind && message.kind !== 'call') return;
-            const {id, method, args} = message;
-            try {
-                const value = method === 'warm' ? await new Promise(r => setTimeout(r, args[0])) : await automation[method](...args);
-                parentPort.postMessage({kind:'result', id, value:{threadId, value}});
-            } catch (e) { parentPort.postMessage({kind:'result', id, error:{code:'HANDLER_ERROR', message:String(e)}}); }
-        });
-    ` }, outfile: entry, bundle: true, format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent' });
-    let ticks = 0;
-    const scheduler = new Scheduler(['automation'], () => new Worker(entry), event => {
-        if (event.channel === 'automation:item:events') ticks++;
-    }, { cpuBudget: 2, queueWaitMs: 1000, shutdownMs: 100 });
+test('real automation task: concurrent workers isolate streams; control cancels owning worker', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-task-'));
+    const entry = path.join(directory, 'thread-worker.cjs');
+    await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
+        format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent', plugins: [ipcModulesPlugin()] });
+    const received = new Map<string, number[]>();
+    const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
+        if (message.kind === 'emit-reserve') reply?.({ kind: 'emit-ack', sequence: message.sequence, credit: message.sequence });
+        if (message.kind === 'task-event') {
+            const list = received.get(message.jobId) ?? [];
+            list.push(deserialize(message.data).payload.index);
+            received.set(message.jobId, list);
+            reply?.({ kind: 'emit-ack', sequence: message.sequence });
+        }
+    }, { maxWorkers: 2, queueWaitMs: 1000, shutdownMs: 100 });
     try {
-        await Promise.all([scheduler.call('automation', 'warm', [30]), scheduler.call('automation', 'warm', [30])]);
-        const started = await scheduler.call('automation', 'produce', ['cross-worker', 'test', 100]) as {threadId: number; value: string};
-        await sleep(60);
-        expect(ticks).toBeGreaterThan(0);
-        const cancelled = await scheduler.call('automation', 'cancel', ['cross-worker']) as {threadId: number; value: boolean};
-        expect(cancelled.threadId).not.toBe(started.threadId);
-        expect(cancelled.value).toBe(true);
-        await sleep(90); // allow already-in-flight messages and cooperative cleanup
-        const stopped = ticks;
-        await sleep(120);
-        expect(ticks).toBe(stopped);
-        const again = await scheduler.call('automation', 'cancel', ['cross-worker']) as {value: boolean};
-        expect(again.value).toBe(false);
-    } finally { await scheduler.shutdown(); fs.rmSync(directory, {recursive:true, force:true}); }
+        expect(await scheduler.initialize()).toContain('produce');
+        const first = scheduler.submit('produce', ['first', 100], { jobId: 'first', started() {} }).catch(e => e.code);
+        const second = scheduler.submit('produce', ['second', 5], { jobId: 'second', started() {} });
+        await sleep(80);
+        expect(scheduler.stats().active).toBe(2);
+        scheduler.cancel('first');
+        expect(await second).toBe(5);
+        expect(await first).toBe('ABORT_ERR');
+        expect(received.get('second')).toEqual([0, 1, 2, 3, 4]);
+        expect((received.get('first')?.length ?? 0)).toBeLessThan(100);
+    } finally { await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
+}, 5000);
+
+test('cancellation during asynchronous worker module loading is not lost', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-worker-loading-'));
+    const entry = path.join(directory, 'thread-worker.cjs');
+    await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
+        format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent',
+        plugins: [{ name: 'delayed-loader-fixture', setup(build) {
+            registerServiceResolver(build);
+            build.onLoad({ filter: /service\.generated\.ts$/ }, args => args.suffix === '?worker' ? {
+                contents: `export const loaders = { automation: async () => {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    return import('~/service/automation.worker.ts');
+                }};`, loader: 'ts', resolveDir: process.cwd(),
+            } : undefined);
+        } }],
+    });
+    const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
+        reply?.({ kind: 'emit-ack', sequence: message.sequence });
+    });
+    try {
+        const result = scheduler.submit('produce', ['cancel before import', 1], { jobId: 'loading', started() {} }).catch(error => error.code);
+        scheduler.cancel('loading');
+        expect(await result).toBe('ABORT_ERR');
+    } finally { await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('ordinary worker broadcasts reject another module instead of silently discarding the event', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-foreign-event-'));
+    const entry = path.join(directory, 'worker.cjs');
+    await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
+        format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent',
+        plugins: [{ name: 'foreign-event-fixture', setup(build) {
+            build.onLoad({ filter: /service\.generated\.ts$/ }, args => ({
+                contents: args.suffix === '?worker' ?
+                    `export const loaders = { automation: () => import('~/tests/thread/workers/foreign-event.ts') };` :
+                    `export const directGroups = ['automation', 'stream'];`,
+                loader: 'ts', resolveDir: process.cwd(),
+            }));
+        } }],
+    });
+    const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), () => {});
+    try {
+        const outcome = await scheduler.call('run', []).then(() => null, error => error.code);
+        expect(outcome).toBe('EVENT_WRONG_MODULE');
+    } finally { await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('a real cleanup failure after abort is not disguised as successful cancellation', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-cleanup-'));
+    const entry = path.join(directory, 'worker.cjs');
+    await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
+        format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent',
+        plugins: [{ name: 'cleanup-fixture', setup(build) {
+            build.onLoad({ filter: /service\.generated\.ts$/ }, args => args.suffix === '?worker' ? {
+                contents: `export const loaders = { automation: () => import('~/tests/thread/workers/cleanup.ts') };`,
+                loader: 'ts', resolveDir: process.cwd(),
+            } : undefined);
+        } }],
+    });
+    const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
+        reply?.({ kind: 'emit-ack', sequence: message.sequence, credit: message.sequence });
+        if (message.kind === 'task-event') scheduler.cancel('cleanup');
+    });
+    try {
+        await scheduler.initialize();
+        const outcome = await scheduler.submit('run', [], { jobId: 'cleanup', started() {} })
+            .then(() => null, error => ({ code: error.code, message: error.message }));
+        expect(outcome).toEqual({ code: 'HANDLER_ERROR', message: 'CLEANUP_FAILED' });
+    } finally { await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('real worker sends no payload without capacity; full stream and pool still accept cancellation', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-backpressure-'));
+    const entry = path.join(directory, 'thread-worker.cjs');
+    await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
+        format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent', plugins: [ipcModulesPlugin()] });
+    const stream = new TaskStream();
+    stream.subscribe('slow', () => {}); // deliberately withhold consumption ACKs
+    let reservations = 0, payloads = 0;
+    let full!: () => void;
+    const blocked = new Promise<void>(resolve => { full = resolve; });
+    const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
+        if (message.kind === 'emit-reserve') {
+            void stream.reserve(message.bytes).then(credit => reply?.({ kind: 'emit-ack', sequence: message.sequence, credit }),
+                error => reply?.({ kind: 'emit-ack', sequence: message.sequence, error: error.code }));
+            if (++reservations === 3) full();
+        } else if (message.kind === 'task-event') {
+            payloads++;
+            stream.deliver(message.credit, message.data);
+            reply?.({ kind: 'emit-ack', sequence: message.sequence });
+        }
+    }, { maxWorkers: 1, queueLimit: 1, queueWaitMs: 1000, shutdownMs: 100 });
+    try {
+        await scheduler.initialize();
+        const result = scheduler.submit('produce', ['x'.repeat(100_000), 100], { jobId: 'blocked', started() {} }).catch(error => error.code);
+        const queued = scheduler.call('produce', []).catch(error => error.code);
+        await blocked;
+        expect(payloads).toBe(2); // the third 100KiB payload must remain in the producer, not the utility transport
+        expect(stream.stats().bytes).toBeLessThanOrEqual(256 * 1024);
+        expect(scheduler.stats()).toEqual({ workers: 1, active: 1, queued: 1 });
+        stream.cancel(); scheduler.cancel('blocked');
+        expect(await result).toBe('ABORT_ERR');
+        await queued;
+    } finally { stream.close(); await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
 }, 5000);

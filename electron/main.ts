@@ -1,7 +1,8 @@
 import path from "node:path";
-import { BrowserWindow, app } from "electron";
+import { BrowserWindow, Menu, Tray, app, nativeImage } from "electron";
+import { closeAction } from './window-lifecycle.ts';
+import { isReloadNavigation, isReloadShortcut } from './reload-policy.ts';
 
-import { monitorMainThread } from "./diagnostics.ts";
 import { ThreadHost } from './thread/host.ts';
 import { registerIpcModules } from "./ipc/register.ts";
 import { devServerUrl, isDev, openExternal } from "./runtime.ts";
@@ -25,17 +26,13 @@ if (isDev) {
     app.setPath("userData", path.join(app.getPath("appData"), "wali-client-dev"));
 }
 
-// 主进程是单 JS 线程：任何同步工作（node:sqlite 查询、*Sync 文件操作、大 JSON.parse）
-// 都会把窗口事件、菜单、以及所有 IPC（含推给渲染层的事件流）一起停住。
-// 这里把"卡了多久"变成日志 —— 比用户报"有点卡"有用得多。
-monitorMainThread();
-
 /** 打包后 dist/ 与 dist-electron/ 都在应用根目录（asar 内），dev 下就是项目根目录 */
 const appRoot = app.getAppPath();
 const preloadEntry = path.join(appRoot, "dist-electron/preload.cjs");
 const rendererEntry = path.join(appRoot, "dist/index.html");
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 const threadHost = new ThreadHost(path.join(appRoot, 'dist-electron'));
 let exiting = false;
 let drained = false;
@@ -70,8 +67,14 @@ function createWindow(): void {
 
     mainWindow = window;
     threadHost.attach(window.webContents);
+    window.webContents.on('before-input-event', (event, input) => {
+        if (isReloadShortcut(input)) event.preventDefault();
+    });
 
-    window.once("ready-to-show", () => window.show());
+    window.once("ready-to-show", () => { if (!exiting) window.show(); });
+    window.on('close', event => {
+        if (closeAction(process.platform, exiting) === 'hide') { event.preventDefault(); window.hide(); }
+    });
 
     // 渲染层里的 <a target="_blank"> / window.open 一律转给系统浏览器，不在应用内开新窗口
     window.webContents.setWindowOpenHandler(({ url }) => {
@@ -79,9 +82,15 @@ function createWindow(): void {
         return { action: "deny" };
     });
 
-    // 拦截应用窗口自身被导航到外部地址（例如误写成 location.href 的外链）
-    window.webContents.on("will-navigate", (event, url) => {
-        if (isInternalUrl(url)) return;
+    // Block reloads of the current document, not navigation to another internal URL.
+    window.webContents.on('will-frame-navigate', event => {
+        if (event.isMainFrame && isReloadNavigation(event.url, window.webContents.getURL())) event.preventDefault();
+    });
+    window.webContents.on('will-navigate', (event, url) => {
+        if (isInternalUrl(url)) {
+            if (isReloadNavigation(url, window.webContents.getURL())) event.preventDefault();
+            return;
+        }
         event.preventDefault();
         void openExternal(url);
     });
@@ -96,6 +105,24 @@ function createWindow(): void {
     });
 }
 
+function showWindow(): void {
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.show();
+    mainWindow?.focus();
+}
+function createTray(): void {
+    const iconPath = app.isPackaged ? path.join(process.resourcesPath, 'tray.png') : path.join(appRoot, 'electron/resources/icon.png');
+    const icon = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
+    tray = new Tray(icon);
+    tray.setToolTip('wali-client');
+    tray.setContextMenu(Menu.buildFromTemplate([
+        { label: '打开主窗口', click: showWindow },
+        { label: '退出', click: () => app.quit() },
+    ]));
+    tray.on('double-click', showWindow);
+}
+
 // 单实例：第二次启动时把已有窗口拉到前台，而不是再开一个进程
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -103,19 +130,23 @@ if (!hasSingleInstanceLock) {
     app.quit();
 } else {
     app.on("second-instance", () => {
-        if (!mainWindow) return;
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
+        showWindow();
     });
 
     void app.whenReady().then(() => {
-        threadHost.start();
+        // Never expose Electron's default Reload/Force Reload menu roles. Keep Cmd+Q.
+        Menu.setApplicationMenu(process.platform === 'darwin'
+            ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+            : null);
         registerIpcModules();
         createWindow();
+        createTray();
+        // Fork all independent modules without waiting for any ready before showing the renderer.
+        threadHost.start();
 
         app.on("activate", () => {
             // macOS: 点 Dock 图标时如果没有窗口就重建
-            if (!exiting && BrowserWindow.getAllWindows().length === 0) createWindow();
+            if (!exiting) showWindow();
         });
     });
 
@@ -126,5 +157,5 @@ if (!hasSingleInstanceLock) {
         exiting = true;
         void threadHost.shutdown().finally(() => { drained = true; app.quit(); });
     });
-    app.on("window-all-closed", () => app.quit());
+    app.on('window-all-closed', () => { if (process.platform === 'linux') app.quit(); });
 }

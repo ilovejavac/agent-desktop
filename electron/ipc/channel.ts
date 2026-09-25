@@ -21,7 +21,7 @@
  * 这些是**格式**校验，不是白名单：清单的唯一真相是 service/ 下的文件。
  */
 
-/** 分组名（= service/ 下的文件名去掉 .ipc.ts / .events.ts） */
+/** 分组名（= service/ 下的文件名去掉 .main.ts / .worker.ts / .events.ts） */
 export const MODULE_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 /** 方法名 / 事件名（= 对象或类型的键） */

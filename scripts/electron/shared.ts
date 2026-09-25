@@ -31,7 +31,7 @@ export const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? `http://localho
  */
 export function electronBuildOptions(minify: boolean, extraPlugins: Plugin[] = []): BuildOptions {
     return {
-        // service/**\/*.ipc.ts 的自动扫描（esbuild 没有 import.meta.glob，用插件实现）
+        // service/**\/*.{main,worker}.ts 的自动扫描（esbuild 没有 import.meta.glob，用插件实现）
         plugins: [ipcModulesPlugin(), ...extraPlugins],
         // `~/xxx` -> 项目根目录的 xxx。必须和 tsconfig.json 的 paths、
         // vite.config.ts 的 resolve.alias 保持一致 —— 主进程由 esbuild 解析，

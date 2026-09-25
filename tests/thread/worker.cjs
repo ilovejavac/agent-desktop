@@ -1,4 +1,5 @@
 const { parentPort, threadId } = require('node:worker_threads');
+parentPort.postMessage({ kind: 'ready', tasks: [] });
 parentPort.on('message', async ({ id, method, args }) => {
   if (method === 'crash') process.exit(7);
   if (method === 'hang') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);

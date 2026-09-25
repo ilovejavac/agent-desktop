@@ -1,39 +1,51 @@
-import type { IpcEvents, IpcModules } from "~/ipc.modules.gen.ts";
-import { threadGroups, directGroups } from '~/ipc.routes.gen.ts';
+import type { IpcEvents, IpcModules } from '~/service.generated.ts';
+import { threadGroups, directGroups } from '~/service.generated.ts';
 import { DirectClient } from './direct-client.ts';
+import type { JobId, RemoteJob, RemoteMethod } from '~/electron/thread/contract.ts';
+export type { RemoteJob } from '~/electron/thread/contract.ts';
 
-const nonce = typeof window !== 'undefined' && window.waliIpc ? crypto.randomUUID() : '';
-const requestPort = () => window.waliIpc?.requestThreadPort(nonce);
-const direct = new DirectClient(10_000, requestPort);
+const clients = new Map<string, DirectClient>();
+const nonces = new Map<string, string>();
+function client(group: string): DirectClient {
+    let direct = clients.get(group);
+    if (!direct) {
+        const request = () => {
+            const nonce = crypto.randomUUID();
+            nonces.set(group, nonce);
+            window.waliIpc?.requestThreadPort(group, nonce);
+        };
+        direct = new DirectClient(10_000, request);
+        clients.set(group, direct);
+        direct.ensureConnected();
+    }
+    return direct;
+}
 if (typeof window !== 'undefined' && window.waliIpc) {
     const receivePort = (event: MessageEvent) => {
-        if (event.source !== window || event.data?.nonce !== nonce) return;
-        if (event.data.type === 'wali:thread-port' && event.ports[0]) direct.connect(event.ports[0]);
-        if (event.data.type === 'wali:thread-disconnected') direct.disconnect();
+        const group = event.data?.group;
+        if (event.source !== window || !nonces.has(group) || event.data?.nonce !== nonces.get(group)) return;
+        if (event.data.type === 'wali:thread-port' && event.ports[0]) clients.get(group)?.connect(event.ports[0]);
+        if (event.data.type === 'wali:thread-disconnected') clients.get(group)?.connectionFailed();
     };
     window.addEventListener('message', receivePort);
-    requestPort();
     import.meta.hot?.dispose(() => {
         window.removeEventListener('message', receivePort);
-        direct.disconnect();
+        for (const direct of clients.values()) direct.disconnect();
     });
 }
 
 /**
  * 渲染层的 IPC 客户端 —— 唯一知道"通道名怎么拼"的地方。
  *
- * 两套 API，都不写字符串：
+ * .main.ts 模块经 invoke/handle；.worker.ts 模块的普通调用、任务提交、私有流和广播
+ * 经 renderer—模块 utility 的 Port，不经过 main 逐条转发：
  *
- *   命令（渲染层 → 主进程，等结果）
- *       import { desktop } from "@/shared/lib/ipc.ts";
- *       await desktop.app.ping();
- *       await desktop.automation.produce(jobId, text, count);
+ *   const info = await desktop.app.info();
+ *   const job = await desktop.automation.produce('text', 3);
+ *   const off = job.events.item(payload => console.log(payload));
+ *   await job.result; off();
  *
- *   事件（主进程 → 渲染层，可能多次、流式）
- *       import { events } from "@/shared/lib/ipc.ts";
- *       useEffect(() => events.automation.item((payload) => { ... }), []);
- *
- * 类型来自主进程的真实实现与事件契约（service/**），所以：
+ * 类型来自 service/** 实现与事件契约，所以：
  *   - 没有手写字符串，也没有手写方法签名
  *   - 分组名/方法名/事件名写错 → 编译报错；参数或 payload 字段错 → 编译报错
  *   - 改了主进程的函数签名或事件 payload，这里立刻报错
@@ -42,13 +54,14 @@ if (typeof window !== 'undefined' && window.waliIpc) {
  * 靠类型擦除保证它们**不会**被打进渲染层产物（打包时 platform=browser 已验证零残留）。
  */
 
-/** 主进程返回什么，渲染层就 await 什么 —— 同步返回值也统一包成 Promise（invoke 本身就是异步的） */
-type Asyncify<F> = F extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never;
+/** 普通结果 Promise；task 方法注入 signal 并返回远程句柄。 */
+type Method<M extends keyof IpcModules, K extends keyof IpcModules[M]> =
+    M extends keyof IpcEvents ? RemoteMethod<IpcModules[M][K], IpcEvents[M]> : RemoteMethod<IpcModules[M][K]>;
 
-/** 命令客户端：`desktop.<分组>.<方法>(...参数)` → Promise<返回值> */
+/** `desktop.<分组>.<方法>(...业务参数)` */
 export type DesktopClient = {
     [M in keyof IpcModules]: {
-        [K in keyof IpcModules[M]]: Asyncify<IpcModules[M][K]>;
+        [K in keyof IpcModules[M]]: Method<M, K>;
     };
 };
 
@@ -58,6 +71,21 @@ export type EventSubscriber<E> = {
         [K in keyof E[G]]: (listener: (payload: E[G][K]) => void) => () => void;
     };
 };
+
+/** Reconnect by the framework-generated id. An ordinary string carries no type proof. */
+export function recoverJob<R, E>(id: JobId<R, E>): Promise<RemoteJob<R, E>>;
+export function recoverJob(id: string): Promise<RemoteJob>;
+export function recoverJob(id: string): Promise<RemoteJob> {
+    const parts = id.split('/');
+    let group: string;
+    try { group = decodeURIComponent(parts[1]); }
+    catch { return Promise.reject(Object.assign(new Error('INVALID_JOB_ID'), { code: 'INVALID_JOB_ID' })); }
+    if (parts.length !== 4 || parts[0] !== 'wali-job' || !threadGroups.includes(group))
+        return Promise.reject(Object.assign(new Error('INVALID_JOB_ID'), { code: 'INVALID_JOB_ID' }));
+    if (typeof window === 'undefined' || !window.waliIpc)
+        return Promise.reject(Object.assign(new Error('NOT_DESKTOP'), { code: 'NOT_DESKTOP' }));
+    return client(group).watch(id);
+}
 
 /** 是否跑在 Electron 壳里（浏览器里 `bun run dev` 是 false，preload 还没执行） */
 export const isDesktop = typeof window !== "undefined" && window.waliIpc !== undefined;
@@ -78,7 +106,7 @@ export const desktop: DesktopClient = new Proxy({} as DesktopClient, {
                             ),
                         );
                     }
-                    if (threadGroups.includes(moduleName)) return direct.call(moduleName, methodName, args);
+                    if (threadGroups.includes(moduleName)) return client(moduleName).call(moduleName, methodName, args);
                     return bridge.invoke(`${moduleName}:${methodName}:ipc`, ...args);
                 },
         }),
@@ -105,7 +133,7 @@ interface ChannelEntry {
 const channels = new Map<string, ChannelEntry>();
 
 function subscribeChannel(channel: string, listener: IpcListener): () => void {
-    if (directGroups.includes(channel.split(':')[0])) return direct.subscribe(channel, listener);
+    if (directGroups.includes(channel.split(':')[0])) return client(channel.split(':')[0]).subscribe(channel, listener);
     let entry = channels.get(channel);
     if (!entry) {
         const listeners = new Set<IpcListener>();
@@ -118,12 +146,14 @@ function subscribeChannel(channel: string, listener: IpcListener): () => void {
         channels.set(channel, entry);
     }
 
-    entry.listeners.add(listener);
+    // Registration identity is not callback identity: two consumers may share a function.
+    const wrapped: IpcListener = payload => listener(payload);
+    entry.listeners.add(wrapped);
 
     return () => {
         const current = channels.get(channel);
-        if (!current) return;
-        current.listeners.delete(listener);
+        if (current !== entry) return;
+        current.listeners.delete(wrapped);
         if (current.listeners.size === 0) {
             current.detach();
             channels.delete(channel);

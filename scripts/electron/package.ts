@@ -33,6 +33,7 @@ const config: Configuration = {
     asar: true,
     // Utility and worker entrypoints are real files, not virtual ASAR paths.
     asarUnpack: ['dist-electron/thread-*.cjs'],
+    extraResources: [{ from: 'electron/resources/icon.png', to: 'tray.png' }],
     // 没有原生依赖，跳过 rebuild
     npmRebuild: false,
     mac: {

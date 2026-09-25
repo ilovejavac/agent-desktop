@@ -31,4 +31,4 @@ export const SERVICE_DIR = path.join(ROOT, "service");
  * service/ 是**纯输入目录**，只放你写的东西，不放任何生成物。
  * 同时也避免了扫描目录里出现非输入文件带来的混乱。
  */
-export const IPC_MODULES_GEN = path.join(ROOT, "ipc.modules.gen.ts");
+export const SERVICE_GENERATED = path.join(ROOT, "service.generated.ts");
