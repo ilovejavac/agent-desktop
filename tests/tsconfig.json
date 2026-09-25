@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "bun"],
+    "paths": {
+      "@/*": ["../src/*"],
+      "~/*": ["../*"],
+      "~/ipc.modules.gen.ts": ["./thread/fixture-types.ts"]
+    }
+  },
+  "include": ["**/*.ts", "../src/vite-env.d.ts"],
+  "references": []
+}

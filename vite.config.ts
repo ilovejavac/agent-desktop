@@ -65,6 +65,9 @@ export default defineConfig(({ command }) => ({
     alias: {
       // `@/xxx` -> `src/xxx`
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // `~/xxx` -> 项目根目录的 xxx（service/、electron/、生成的 ipc.modules.gen.ts）
+      // 与 tsconfig.json 的 paths 和 scripts/electron/shared.ts 的 esbuild alias 保持一致
+      "~": fileURLToPath(new URL(".", import.meta.url)),
     },
   },
 
@@ -73,8 +76,9 @@ export default defineConfig(({ command }) => ({
     // 桌面壳按固定地址加载页面，端口被占用时要直接失败而不是悄悄换一个
     strictPort: true,
     watch: {
-      // 桌面壳的产物与打包目录不属于渲染层源码，不触发 HMR
-      ignored: ["**/dist-electron/**", "**/release/**"],
+      // 桌面壳的产物、打包目录、主进程的 service/（IPC 实现）、根目录的 IPC 生成物
+      // 都不属于渲染层源码，不触发 HMR
+      ignored: ["**/dist-electron/**", "**/release/**", "**/service/**", "**/ipc.modules.gen.ts"],
     },
   },
 }));

@@ -16,6 +16,12 @@ dist-ssr
 dist-electron
 release
 
+# IPC 自动扫描的生成物（scripts/electron/ipc-scan.ts 生成，esbuild 插件每次构建会刷新）
+# 放在项目根目录，与 package.json 同级：service/ 是纯输入目录，不放任何生成物
+/ipc.modules.gen.ts
+/ipc.routes.gen.ts
+/ipc.workers.gen.ts
+
 # tsc 增量构建信息（tsconfig.node.json 是 composite 工程时会生成）
 *.tsbuildinfo
 

@@ -31,6 +31,8 @@ const config: Configuration = {
     // 就是 react/shiki/lucide 这些已经打进 dist 的东西，白增 100MB+），所以要显式排除。
     files: ["dist/**/*", "dist-electron/**/*", "package.json", "!**/node_modules/**/*"],
     asar: true,
+    // Utility and worker entrypoints are real files, not virtual ASAR paths.
+    asarUnpack: ['dist-electron/thread-*.cjs'],
     // 没有原生依赖，跳过 rebuild
     npmRebuild: false,
     mac: {

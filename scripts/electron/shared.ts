@@ -1,16 +1,12 @@
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
-import type { BuildOptions } from "esbuild";
+import type { BuildOptions, Plugin } from "esbuild";
 
-/** 项目根目录（scripts/electron/*.ts → 上两级） */
-export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-
-/** esbuild 产物目录：主进程 main.cjs + preload.cjs（打包时一并塞进 asar） */
-export const ELECTRON_OUT_DIR = path.join(ROOT, "dist-electron");
-
-/** 渲染层构建产物目录（vite build 的输出） */
-export const RENDERER_OUT_DIR = path.join(ROOT, "dist");
+import { ipcModulesPlugin } from "./ipc-plugin.ts";
+import { ELECTRON_OUT_DIR, ROOT } from "./paths.ts";
+// 路径常量搬到 ./paths.ts（避免 shared → ipc-plugin → ipc-scan → shared 的循环 import），
+// 这里原样再导出，外部引用路径不需要改。
+export { ROOT } from "./paths.ts";
 
 /**
  * dev 用的端口。
@@ -29,12 +25,23 @@ export const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? `http://localho
  *
  * 两个入口都输出成 `.cjs`：package.json 是 `"type": "module"`，`.js` 会被当成 ESM，
  * 而 electron 主进程/preload（sandbox: true）走 CJS 最省事。
+ *
+ * @param extraPlugins 额外插件。dev 脚本的 watch 插件必须从这里传进来 ——
+ *                     直接在返回值上覆盖 plugins 会把 ipcModulesPlugin 挤掉。
  */
-export function electronBuildOptions(minify: boolean): BuildOptions {
+export function electronBuildOptions(minify: boolean, extraPlugins: Plugin[] = []): BuildOptions {
     return {
+        // service/**\/*.ipc.ts 的自动扫描（esbuild 没有 import.meta.glob，用插件实现）
+        plugins: [ipcModulesPlugin(), ...extraPlugins],
+        // `~/xxx` -> 项目根目录的 xxx。必须和 tsconfig.json 的 paths、
+        // vite.config.ts 的 resolve.alias 保持一致 —— 主进程由 esbuild 解析，
+        // 只配 tsconfig 是没用的。
+        alias: { "~": ROOT },
         entryPoints: [
             { in: path.join(ROOT, "electron/main.ts"), out: "main" },
             { in: path.join(ROOT, "electron/preload.ts"), out: "preload" },
+            { in: path.join(ROOT, 'electron/thread/utility.ts'), out: 'thread-utility' },
+            { in: path.join(ROOT, 'electron/thread/worker.ts'), out: 'thread-worker' },
         ],
         outdir: ELECTRON_OUT_DIR,
         outExtension: { ".js": ".cjs" },

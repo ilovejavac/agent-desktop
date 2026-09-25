@@ -74,7 +74,7 @@ function startElectron(): void {
 
     log("启动 electron");
     launched = true;
-    electronProcess = spawn(electronBinary, ["."], {
+    const child = spawn(electronBinary, ["."], {
         cwd: ROOT,
         stdio: "inherit",
         env: {
@@ -85,7 +85,13 @@ function startElectron(): void {
         },
     });
 
-    electronProcess.on("exit", (code) => {
+    electronProcess = child;
+
+    child.on("exit", (code) => {
+        // 按身份判断：被 restartElectron 换掉的那个旧进程退出时要忽略。
+        // （只靠 electronProcess = null 拦不住这个回调 —— 它早就注册在旧进程上了，
+        //   不判断身份就会把「重建导致的退出」误判成用户关窗，整个 dev 一起退。）
+        if (electronProcess !== child) return;
         electronProcess = null;
         if (stopping) return;
         log(`electron 退出（code=${code}），一并关闭 dev server`);
@@ -102,7 +108,9 @@ function restartElectron(): void {
 
     log("主进程 / preload 变更，重启 electron");
     const dying = electronProcess;
-    // 先摘掉全局引用，让下面的 exit 回调走「重启」分支而不是误判成用户关窗
+    // 摘掉引用 + 等它真的退出再起新的：新进程要抢 requestSingleInstanceLock，
+    // 旧进程还活着的话新实例会直接 app.quit()。
+    // 旧进程的 exit 回调因为上面那个身份判断会静默返回，不会误关 dev。
     electronProcess = null;
     dying.once("exit", () => startElectron());
     dying.kill();
@@ -120,9 +128,9 @@ async function shutdown(code: number): Promise<void> {
 async function main(): Promise<void> {
     log("打包 electron main / preload …");
 
-    const context = await esbuildContext({
-        ...electronBuildOptions(false),
-        plugins: [
+    // watch 插件必须通过第二个参数传：直接覆盖 plugins 会挤掉 ipc 扫描插件
+    const context = await esbuildContext(
+        electronBuildOptions(false, [
             {
                 name: "wali-electron-dev-watch",
                 setup(build) {
@@ -143,8 +151,8 @@ async function main(): Promise<void> {
                     });
                 },
             },
-        ],
-    });
+        ]),
+    );
 
     await context.watch();
 

@@ -14,7 +14,8 @@
     "jsx": "react-jsx",
 
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "~/*": ["./*"]
     },
 
     "strict": true,
@@ -22,6 +23,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "electron", "scripts/electron"],
+  "include": ["src", "service", "electron", "scripts/electron"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
