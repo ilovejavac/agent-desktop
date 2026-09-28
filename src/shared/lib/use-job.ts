@@ -6,7 +6,7 @@ import { observeJobState } from './direct-client.ts';
 type FromMethod<F> = F extends (...args: any[]) => Promise<infer J> ? J : never;
 export interface JobView<J> { job: J | null; error: Error | null }
 /** Only a typed JobId preserves generic types; an ordinary string requires an explicit type assertion. */
-export function useJob<R, E>(id: JobId<R, E> | null | undefined): JobView<RemoteJob<R, E>>;
+export function useJob<R, E, S>(id: JobId<R, E, S> | null | undefined): JobView<RemoteJob<R, E, S>>;
 export function useJob<F extends (...args: any[]) => Promise<RemoteJob>>(id: string | null | undefined): JobView<FromMethod<F>>;
 export function useJob(id: string | null | undefined): JobView<RemoteJob>;
 export function useJob(id: string | null | undefined): JobView<RemoteJob> {
@@ -23,7 +23,17 @@ export function useJob(id: string | null | undefined): JobView<RemoteJob> {
                 get id() { return original.id; },
                 get state() { return original.state; },
                 get result() { return original.result; },
+                get connection() { return original.connection; },
+                get recoveryError() { return original.recoveryError; },
+                get cursor() { return original.cursor; },
                 abort: () => original.abort(),
+                recover: () => original.recover(),
+                snapshots: listener => {
+                    if (!mounted) throw Object.assign(new Error('JOB_VIEW_DISPOSED'), { code: 'JOB_VIEW_DISPOSED' });
+                    const off = original.snapshots(listener);
+                    subscriptions.add(off);
+                    return () => { if (subscriptions.delete(off)) off(); };
+                },
                 events: new Proxy({}, { get: (_target, event: string) => (listener: (payload: unknown) => void) => {
                     if (!mounted) throw Object.assign(new Error('JOB_VIEW_DISPOSED'), { code: 'JOB_VIEW_DISPOSED' });
                     const subscribe = (original.events as Record<string, (listener: (payload: unknown) => void) => () => void>)[event];
@@ -33,7 +43,7 @@ export function useJob(id: string | null | undefined): JobView<RemoteJob> {
                 } }) as RemoteJob['events'],
             };
             subscriptions.add(observeJobState(original, () => {
-                if (mounted) setView({ id, job, error: null });
+                if (mounted) setView({ id, job, error: job.recoveryError ?? null });
             }));
             setView({ id, job, error: null });
             void job.result.then(() => { if (mounted) setView({ id, job, error: null }); }, cause => {

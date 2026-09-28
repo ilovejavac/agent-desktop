@@ -2,6 +2,41 @@ import { test, expect } from 'bun:test';
 import { DirectClient } from '../../src/shared/lib/direct-client.ts';
 import type { RemoteJob } from '../../electron/thread/contract.ts';
 
+const cursor = (jobId: string, sequence = 0) => ({ jobId, generation: jobId.split('/')[2], sequence });
+const streamReply = (data: any) => !data.jobId ? undefined : ({ cursor: data.after ?? cursor(data.jobId), afterSequence: 0, subscriptionId: data.subscriptionId, hasSnapshot: false });
+
+test('replay contract: transient port loss preserves result and automatically observes the same job', async () => {
+    const jobId = 'wali-job/x/g/reconnect';
+    let connectionRequests = 0;
+    const client = new DirectClient(100, () => { connectionRequests++; });
+    const first = new MessageChannel(), second = new MessageChannel();
+    const requests: string[] = [];
+    first.port2.onmessage = ({ data }) => {
+        if (data.kind === 'watch') first.port2.postMessage({ kind: 'result', id: data.id, value: { jobId, state: 'running' } });
+    };
+    second.port2.onmessage = ({ data }) => {
+        requests.push(data.kind);
+        if (data.kind === 'watch') second.port2.postMessage({ kind: 'result', id: data.id,
+            value: { jobId, state: 'succeeded', value: 42 } });
+    };
+    client.connect(first.port1);
+    try {
+        const job = await client.watch(jobId);
+        const outcome = job.result.then(value => ({ value }), cause => ({ error: cause.code }));
+        client.disconnect();
+        client.connect(second.port1);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const settled = await Promise.race([outcome, new Promise<unknown>(resolve => { timer = setTimeout(() => resolve('timeout'), 200); })]);
+        clearTimeout(timer);
+        expect(settled).toEqual({ value: 42 });
+        expect(connectionRequests).toBe(1);
+        expect(requests.filter(kind => kind === 'watch')).toHaveLength(1);
+        expect(requests).not.toContain('call');
+        expect(requests).not.toContain('abort');
+        expect(job.state).toBe('succeeded');
+    } finally { client.dispose(); first.port2.close(); second.port2.close(); }
+});
+
 test('failed port creation rejects waiters now and a later use requests a fresh connection', async () => {
     let requests = 0;
     const c = new DirectClient(100, () => { requests++; });
@@ -51,9 +86,9 @@ test('task acceptance creates an isolated handle; first event survives immediate
     pair.port2.onmessage = ({ data }) => {
         wire.push(data);
         if (data.kind === 'call') pair.port2.postMessage({ kind: 'task-accepted', id: data.id, jobId: 'wali-job/x/g/id', state: 'running' });
-        if (data.kind === 'task-subscribe') pair.port2.postMessage({ kind: 'result', id: data.id, value: { afterSequence: 0 } });
-        if (data.kind === 'activate') {
-            pair.port2.postMessage({ kind: 'task-event', jobId: data.jobId, sequence: 1, channel: 'x:item:events', payload: 42 });
+        if (data.kind === 'task-resume') {
+            pair.port2.postMessage({ kind: 'result', id: data.id, value: streamReply(data) });
+            pair.port2.postMessage({ kind: 'task-event', jobId: data.jobId, subscriptionId: data.subscriptionId, cursor: cursor(data.jobId, 1), sequence: 1, channel: 'x:item:events', payload: 42 });
             pair.port2.postMessage({ kind: 'task-end', jobId: data.jobId, state: 'succeeded', value: 7 });
         }
         if (data.kind === 'abort') pair.port2.postMessage({ kind: 'result', id: data.id });
@@ -77,16 +112,18 @@ test('ordinary results are never interpreted as task protocol envelopes', async 
     pair.port2.onmessage = ({ data }) => pair.port2.postMessage({ kind: 'result', id: data.id, value });
     client.connect(pair.port1);
     try { expect(await client.call('x', 'info', [])).toEqual(value); }
-    finally { client.disconnect(); pair.port2.close(); }
+    finally { client.dispose(); pair.port2.close(); }
 });
 
 test('task state updates and identical callbacks keep independent subscriptions', async () => {
     const client = new DirectClient();
     const pair = new MessageChannel();
     const jobId = 'wali-job/x/g/subscriptions';
+    let subscriptionId: string;
     pair.port2.onmessage = ({ data }) => {
+        if (data.subscriptionId) subscriptionId = data.subscriptionId;
         if (data.kind === 'watch') pair.port2.postMessage({ kind: 'result', id: data.id, value: { jobId, state: 'queued' } });
-        else if (data.id) pair.port2.postMessage({ kind: 'result', id: data.id, value: data.kind === 'task-subscribe' ? { afterSequence: 0 } : undefined });
+        else if (data.id) pair.port2.postMessage({ kind: 'result', id: data.id, value: data.kind === 'task-subscribe' || data.kind === 'task-resume' ? streamReply(data) : undefined });
     };
     client.connect(pair.port1);
     try {
@@ -98,7 +135,7 @@ test('task state updates and identical callbacks keep independent subscriptions'
         off(); off();
         await client.call('x', 'barrier', []); // subscription ACK precedes future events
         pair.port2.postMessage({ kind: 'task-state', jobId, state: 'running' });
-        pair.port2.postMessage({ kind: 'task-event', jobId, channel: 'x:item:events', sequence: 1 });
+        pair.port2.postMessage({ kind: 'task-event', jobId, subscriptionId: subscriptionId!, cursor: cursor(jobId, 1), channel: 'x:item:events', sequence: 1 });
         await new Promise(resolve => setTimeout(resolve, 10));
         expect(job.state).toBe('running');
         expect(count).toBe(1);
@@ -106,7 +143,7 @@ test('task state updates and identical callbacks keep independent subscriptions'
         await new Promise(resolve => setTimeout(resolve, 10));
         expect(job.state).toBe('cancelling');
         otherOff();
-    } finally { client.disconnect(); pair.port2.close(); }
+    } finally { client.dispose(); pair.port2.close(); }
 });
 
 test('a fresh module subscription after disconnection requests a port', () => {
@@ -159,14 +196,14 @@ test('recover terminal status without replay, and distinguish uncached result fr
     client.disconnect(); pair.port2.close();
 });
 
-test('old handle cleanup and control cannot touch a recovered handle on a new connection', async () => {
+test('retained handle reconnects once and old listener cleanup cannot remove a new listener', async () => {
     const client = new DirectClient();
     const old = new MessageChannel(), fresh = new MessageChannel();
     const wire: any[] = [];
     for (const pair of [old, fresh]) pair.port2.onmessage = ({ data }) => {
         if (pair === fresh) wire.push(data);
         if (data.id) pair.port2.postMessage({ kind: 'result', id: data.id,
-            value: data.kind === 'watch' ? { jobId: data.jobId, state: 'running' } : { afterSequence: 0 } });
+            value: data.kind === 'watch' ? { jobId: data.jobId, state: 'running' } : streamReply(data) });
     };
     try {
         client.connect(old.port1);
@@ -179,10 +216,11 @@ test('old handle cleanup and control cannot touch a recovered handle on a new co
         off();
         await client.call('x', 'barrier', []);
         expect(wire.filter(message => message.kind === 'task-unsubscribe')).toEqual([]);
-        expect(() => before.events.item(() => {})).toThrow('DISCONNECTED');
-        await expect(before.abort()).rejects.toMatchObject({ code: 'DISCONNECTED' });
+        expect(before).toBe(after);
+        expect(wire.filter(message => message.kind === 'call' && message.method !== 'barrier')).toEqual([]);
+        expect(wire.filter(message => message.kind === 'abort')).toEqual([]);
         detach();
-    } finally { client.disconnect(); old.port2.close(); fresh.port2.close(); }
+    } finally { client.dispose(); old.port2.close(); fresh.port2.close(); }
 });
 
 test('task subscription rejection is exposed instead of silently dropping the stream', async () => {
@@ -190,15 +228,19 @@ test('task subscription rejection is exposed instead of silently dropping the st
     const pair = new MessageChannel();
     pair.port2.onmessage = ({ data }) => {
         if (data.kind === 'watch') pair.port2.postMessage({ kind: 'result', id: data.id, value: { jobId: data.jobId, state: 'running' } });
-        else if (data.kind === 'task-subscribe') pair.port2.postMessage({ kind: 'result', id: data.id, error: { code: 'SUBSCRIBE_DENIED', message: 'denied' } });
+        else if (data.kind === 'task-resume') pair.port2.postMessage({ kind: 'result', id: data.id, error: { code: 'SUBSCRIBE_DENIED', message: 'denied' } });
     };
     client.connect(pair.port1);
     try {
         const job = await client.watch('wali-job/x/g/live');
         job.events.item(() => {});
         const outcome = await Promise.race([job.result.catch(error => error.code), new Promise(resolve => setTimeout(() => resolve('pending'), 50))]);
-        expect(outcome).toBe('SUBSCRIBE_DENIED');
-    } finally { client.disconnect(); pair.port2.close(); }
+        expect(outcome).toBe('pending');
+        expect(job.recoveryError).toMatchObject({ code: 'SUBSCRIBE_DENIED' });
+        expect(job.state).toBe('running');
+        pair.port2.postMessage({ kind: 'task-end', jobId: job.id, state: 'succeeded', value: 42 });
+        expect(await job.result).toBe(42);
+    } finally { client.dispose(); pair.port2.close(); }
 });
 
 test('port results pair by id, listeners detach, replacement rejects old calls', async () => {

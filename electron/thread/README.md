@@ -51,9 +51,9 @@ main 只交接每个 renderer—模块的 MessagePort、管理 utility 生命周
 
 初次启动失败停止重试，下一次实际使用再尝试；并发使用合并启动。正常运行的 utility 崩溃立即重建一次；未被再次使用的替补即使 ready 后又崩溃，也等待下一次使用，不形成重启循环。无热备、无旧请求重跑。Port 最长等待 10 秒，连接失败不回退到 main。
 
-每模块初始 1 worker、最多 10，优先轮询复用空闲 worker，再扩容；满额后队列最多 50 项，最多等待 30 秒；多余 worker 连续空闲 60 秒回收到 1。只有 handler 的完整 Promise 结束才释放执行位，I/O 与 emit 背压均算 busy。worker 崩溃使其当前工作失败、继续处理未执行队列；未被再次使用的替补 worker 失败不会无限保活重建。不同模块不共享 worker 或按模块数平分容量。Scheduler 实例只维护所属模块的 slots/queue，没有进程内多模块 Map 或跨池调度；ready/submit 使用原生 `Promise.withResolvers`。投递成功后释放池持有的 args 引用，不等待长任务结束才释放，也不修改调用者输入。
+每模块初始 1 worker、最多 10，优先轮询复用空闲 worker，再扩容；满额后队列最多 50 项，最多等待 30 秒；多余 worker 连续空闲 60 秒回收到 1。只有 handler 的完整 Promise 结束才释放执行位，I/O 与后台接收 emit 的等待均算 busy。worker 崩溃使其当前工作失败、继续处理未执行队列；未被再次使用的替补 worker 失败不会无限保活重建。不同模块不共享 worker 或按模块数平分容量。Scheduler 实例只维护所属模块的 slots/queue，没有进程内多模块 Map 或跨池调度；ready/submit 使用原生 `Promise.withResolvers`。投递成功后释放池持有的 args 引用，不等待长任务结束才释放，也不修改调用者输入。
 
-协议分别使用请求 ID、全局唯一 jobId、连接 nonce、utility 代次、worker 执行 ID 和流 sequence/credit，不以其中一个替代另一个。jobId 携带模块和 utility 代次，main 不保存任务表。
+协议分别使用请求 ID、全局唯一 jobId、连接 nonce、utility 代次、worker 执行 ID 和流 cursor/订阅 token，不以其中一个替代另一个。jobId 携带模块和 utility 代次，main 不保存任务表。
 
 ## 任务与取消
 
@@ -61,22 +61,52 @@ main 只交接每个 renderer—模块的 MessagePort、管理 utility 生命周
 
 取消控制绕过业务队列，定位原执行 worker。排队取消直接移除；运行中取消等待业务协作与清理。即使 worker 尚在异步加载模块，也先建立取消归属，不丢失取消请求。worker 崩溃或强制收尾不能被伪装成“已完成协作取消”；取消后清理代码抛出的真实异常也保持失败，而非一律转成 ABORT_ERR。普通取消不强杀 worker、不回滚副作用、不自动重跑。业务必须 return/await 完整工作；不追踪任意 `void` Promise。同步循环必须检查 signal 并让出事件循环，不可取消的 I/O 可能继续等待。
 
-## 私有流与背压
+## 私有流、重放与快照
 
-- task 内 `emit` 通过异步上下文自动携带身份，仅进入该任务的 `job.events`；普通方法中的 emit 是模块广播。两者不混流，跨所属模块误发会明确拒绝。
-- 提交连接收到句柄后发送激活握手；立即订阅先于激活，不依靠固定毫秒宽限。renderer 即使忙碌超过 1 秒也不丢首批事件。提交连接断开则放行任务，不等待离线消费者。
-- 每任务最多 50 条、256 KiB，包括已预留、已传输而未确认消费的事件。worker 用原生 v8 序列化一次固定 payload，**先申请容量，再传已快照的数据**，等待期间修改对象/getter 不会绕过额度。不能把完整数据提前堆进 utility 的 transport/waiters。
-- 所有当时有效的接收者 ACK（或退订/断开）才释放容量；等待的是传输消费能力，不是 React 绘制。每次订阅独立，重复使用同一回调也互不影响。等待容量时保存订阅身份。每个监听器还通过订阅 ACK 取得 `afterSequence` 边界，只接收之后入队的事件；序号在等待容量之前分配，因此新增监听器/退订重订均排除等待中、已预留和端口传输中的旧事件，不影响原监听器。
-- 单条超过 256 KiB 报 `EVENT_TOO_LARGE`，业务应分块或使用文件引用。取消唤醒容量等待并抛出 `AbortError`/`ABORT_ERR`，不再投递后续数据。
-- 无订阅者时丢弃离线事件；延后订阅、断线和刷新不重放历史。容量等待不转交 payload，业务自身保存或同时创建的大量 payload 不属于框架可约束的内存。
+- task 内的 `emit` 通过异步上下文自动携带身份，仅进入该 job 的事件流；普通方法和 `.main.ts` 广播保持原行为。main 不逐条转发流。
+- **`await emit()` 只表示 Utility 已接收编码事件并纳入该 job 的重放窗口**。它不等待消费者 ACK、React 绘制或落盘。已移除额度预申请和阻塞生产者的激活握手。
+- 每个运行中 job 独立留存最近 **64 条**，淘汰最旧条目；每条 `{ channel, payload }` 完整 v8 编码不超过 **256 KiB**。没有额外的窗口总字节上限；超限报 `EVENT_TOO_LARGE`，拒绝的事件不进入窗口。无人订阅也照常留存。
+- Worker 每条事件编码一次。序列化 Buffer 可能来自共享池，因此只把专属 ArrayBuffer 转移给 Utility；Utility 保留这份编码，不将重放数据转移出去。每次投递解码并由 Electron MessagePort 复制，不承诺端到端零拷贝。入队后修改原 payload 或某个消费者的副本不影响重放。
+- 每个订阅最多有 64 条未确认投递。超过时停止该订阅并发送 `CLIENT_TOO_SLOW`；快订阅和业务继续。客户端自动尝试一次恢复，若同一连接再次落后则明确失败，业务可主动 `job.recover()`；不会无限重试或额外积压无界数组。ACK 只代表同步业务回调成功处理该帧，不代表 UI 已绘制。
+- 游标包含 jobId、Utility generation、单调 sequence。新观察没有本地状态时从零重建，不能仅凭保存的 lastSeq 跳过历史。已有监听恢复从最后成功应用的游标继续，去重并检查连续性；普通新增监听使用当前入队边界，退订/新增不意外重演旧通知。
+- 窗口外请求转向业务快照；无 provider 报 `JOB_SNAPSHOT_UNAVAILABLE`，无前端快照回调报 `JOB_SNAPSHOT_HANDLER_REQUIRED`。快照重建当前业务状态，不保证逐条重演全部历史通知。已结束的 job 释放窗口，不能承诺迟到订阅仍能获取全部事件。
+
+```ts
+// service/report.worker.ts；Snapshot 也可放在 report.events.ts 中作为纯类型
+const run = task.withSnapshot<{ items: string[] }>()(async (signal, snapshot, input: string) => {
+  const items: string[] = [];
+  snapshot.provide(() => snapshot.capture({ items }));
+  items.push(input);                 // 业务先累积权威状态
+  await emit.report.item({ text: input });
+  signal.throwIfAborted();
+  return items.length;
+});
+```
+
+`capture(value)` 同步固定快照值及其实际覆盖水位。provider 可异步返回已 capture 的值，不能伪造读取结束时的最新水位。Utility 先建立观察，控制请求直接定位正在运行该 job 的 Worker（不进普通池队列），然后交付快照并按水位重放后续事件。若读取期间后续增量再次被淘汰，报 `JOB_REPLAY_EXPIRED`，不会无限缓存或重复重试。快照读取/捕获必须对应业务一致状态；不要在修改状态与其 emit 通知之间无约束地 await。
+
+```ts
+const job = await desktop.report.run('hello');
+const offSnapshot = job.snapshots(snapshot => store.replace(snapshot));
+const offItem = job.events.item(item => store.append(item));
+// 先同步注册所有快照/事件处理器，再等待其他异步工作。
+```
+
+监听器同步更新业务存储，再由存储安排按帧 UI 通知。回调抛错会设置 `job.recoveryError`，不推进已应用游标、不 ACK；修复业务应用逻辑后用 `job.recover()` 请求快照重建。不要把异步业务工作隐藏在 void 回调中并将其视为已应用。
+
+64 × 256 KiB 是最多 16 MiB 的留存编码预算，不是进程 RSS 上限；业务累计数据、传输副本、解码对象、GC 及主动并发创建的 payload 都可能占额外内存。不新增“100 个并发 emit 就拒绝”的入口策略，也不承诺无限并发无损吞吐。上游模型接收/过载、会话状态和持久化由 service 负责，框架不保存完整聊天历史。
 
 ## 缓存与恢复
 
 终态记录每模块最多 5 分钟、100 条、4 MiB；字节预算包含序列化记录元数据，不是整个 JS 堆的 RSS 上限。TTL 用单调时钟主动清理，不依赖下一次查询。原生 Map 按完成顺序淘汰并累计字节，命中不再全表扫描排序或反复重设定时器。只保存状态及可容纳的结果/错误，不保存流。超过 4 MiB 的最终结果仍交给当前连接；后续恢复保留真实终态、结果返回 `JOB_RESULT_NOT_CACHED`。取消后丢弃的成功返回值不会挤掉取消错误。记录淘汰报 `JOB_EXPIRED`，旧进程代次报 `JOB_PROCESS_LOST`；本地已取得结果不受淘汰影响。
 
-`useJob(jobId)` 负责连接、后续订阅、控制和错误暴露。Hook 卸载只退订，不取消；卸载后的晚订阅明确报 `JOB_VIEW_DISPOSED`，切换 id 的首个 render 不暴露旧任务。旧连接句柄的 off/subscribe/abort 不能影响新连接恢复出的句柄；订阅失败通过 result 暴露，不静默吞掉。类型化 JobId 能推导类型，普通字符串的显式泛型只是调用者声明，不是运行时类型证明。jobId 持久化由 renderer 自行负责，缓存不跨所属 utility 崩溃或应用退出。
+`job.state` 只反映 queued/running/cancelling/succeeded/failed/cancelled；`job.connection` 单独反映 connected/reconnecting/recovering/failed，`job.recoveryError` 暴露恢复问题。暂时断连保留 result Promise、监听和已应用游标，自动重建 Port 后 watch 原任务并恢复订阅。不会重放 task 提交或 abort 等副作用请求。连接/控制恢复有 10 秒明确超时出口，旧端口、订阅 token 的迟到消息不能操作新订阅。后台代次丢失、过期等使 result 明确拒绝，但不会伪造业务 failed 状态。
 
-恢复不重放历史事件，所以“切走页面再切回来不能丢流”不能只靠恢复补齐：需要流本身跨页面存活时，把订阅与累积放到应用级模块（示例 `src/features/automation/model/session.ts` 的 `automationSession`），页面用 `useSyncExternalStore` 渲染快照；页面卸载只影响渲染，`sessionStorage` 里的 jobId 只解决 reload 后的重连。
+流应用/快照恢复失败可独立于任务结束：在线任务仍可能返回真实 result。断连期间完成则恢复真实终态；缺少的业务内容由 service 的结果或业务读取提供。框架不缓存最终业务快照。automation 页面调用普通 `automation.stream`，只根据 item 事件累计内容，result 仅用于核对条数和耗时，不据此生成缺失条目。`automation.simulate` 保留为独立的快照示例；两者都不在终态保存历史数组，示例不新增磁盘持久化。
+
+`useJob(jobId)` 暴露句柄、恢复错误与状态变化。Hook 卸载只退订自身事件/快照观察，不取消；晚订阅报 `JOB_VIEW_DISPOSED`。同一客户端的原句柄跨暂时断连保持身份，重复 off 不会解除其他监听。JobId 的结果/事件/快照类型贯通生成契约；普通字符串的显式泛型仅是调用者声明，不能证明运行时类型。
+
+automation 应用级 session 按 jobId 保存 A/B 的数据与订阅，页面通过 `useSyncExternalStore` 分别观察任务状态、条数、数据块列表和每个 64 条块。事件立即累积，按帧发布缓存不可变快照；控制区不订阅流数组。切页不取消、不停止接收，重新观察可同步读到最新状态，不依赖 RAF 执行。页面不注册快照回调，也不通过 sessionStorage 恢复旧任务；Renderer 重建后重新开始。原句柄暂时断连仍可自动重连，窗口外缺失明确报告，后台丢失由用户手动重新开始。
 
 ## 窗口与验收
 

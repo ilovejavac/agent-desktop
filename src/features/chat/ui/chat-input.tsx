@@ -19,13 +19,10 @@ export function ChatInput() {
 
     useEffect(() => {
         let alive = true;
-        void desktop.app.ping().then(
+        desktop.app.ping().then(
             (value) => {
                 if (alive) setPong(value);
-            },
-            () => {
-                // 浏览器预览（bun run dev）没有桌面壳，忽略即可
-            },
+            }
         );
         return () => {
             alive = false;

@@ -1,3 +1,4 @@
+import { NavLink } from "react-router-dom";
 import {cn} from "@/shared/lib/cn";
 import type {NavItem} from "../types.ts";
 import {SharedLayoutBg} from "@/shared/ui/motion/shared-layout-bg.tsx";

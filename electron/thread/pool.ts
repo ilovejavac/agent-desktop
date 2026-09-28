@@ -1,4 +1,5 @@
 import type { Worker } from 'node:worker_threads';
+import type { EncodedSnapshot } from './context.ts';
 
 export function failure(code: string, message = code): Error & { code: string } {
     return Object.assign(new Error(message), { code });
@@ -10,6 +11,11 @@ interface Job {
     task?: { jobId: string; started(execution: number): void };
 }
 interface Slot { worker: Worker; job?: Job; dead: boolean; initialized: boolean; mayReplace: boolean; ready: PromiseWithResolvers<string[]>; idleTimer?: ReturnType<typeof setTimeout> }
+interface SnapshotRequest {
+    slot: Slot; execution: number; jobId: string;
+    resolve(value: EncodedSnapshot): void; reject(error: unknown): void;
+    timer: ReturnType<typeof setTimeout>;
+}
 interface Options { maxWorkers: number; idleMs: number; queueLimit: number; queueWaitMs: number; shutdownMs: number }
 
 /** One utility owns exactly one module pool. Only the work Promise releases a slot. */
@@ -18,6 +24,8 @@ export class Scheduler {
     private slots: Slot[] = [];
     private queue: Job[] = [];
     private sequence = 0;
+    private controlSequence = 0;
+    private snapshots = new Map<number, SnapshotRequest>();
     private cursor = 0;
     private stopping = false;
     private stopped?: Promise<void>;
@@ -36,6 +44,23 @@ export class Scheduler {
         const slot = this.slots[0] ?? this.spawn();
         slot.mayReplace = true;
         return slot.ready.promise;
+    }
+    /** Recovery is control of the running instance, never another queued business call. */
+    async snapshot(jobId: string): Promise<EncodedSnapshot> {
+        if (this.stopping) throw failure('SHUTDOWN');
+        const slot = this.slots.find(slot => slot.job?.task?.jobId === jobId && !slot.dead);
+        if (!slot?.job) throw failure('JOB_SNAPSHOT_UNAVAILABLE');
+        const execution = slot.job.id;
+        const controlId = ++this.controlSequence;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.snapshots.delete(controlId);
+                reject(failure('JOB_RECOVERY_TIMEOUT'));
+            }, 10_000);
+            this.snapshots.set(controlId, { slot, execution, jobId, resolve, reject, timer });
+            try { slot.worker.postMessage({ kind: 'snapshot', id: execution, jobId, controlId }); }
+            catch (error) { clearTimeout(timer); this.snapshots.delete(controlId); reject(error); }
+        });
     }
     cancel(jobId: string): void {
         const index = this.queue.findIndex(job => job.task?.jobId === jobId);
@@ -94,7 +119,16 @@ export class Scheduler {
         worker.on('message', message => {
             if (slot.dead) return;
             if (message?.kind === 'ready') { slot.initialized = true; ready.resolve(message.tasks ?? []); return; }
-            if (message?.kind === 'event' || message?.kind === 'task-event' || message?.kind === 'emit-reserve') {
+            if (message?.kind === 'snapshot-result') {
+                const request = this.snapshots.get(message.controlId);
+                if (!request || request.slot !== slot || request.execution !== message.id ||
+                    request.execution !== slot.job?.id || request.jobId !== message.jobId) return;
+                clearTimeout(request.timer); this.snapshots.delete(message.controlId);
+                if (message.error) request.reject(failure(message.error.code, message.error.message));
+                else request.resolve(message.snapshot);
+                return;
+            }
+            if (message?.kind === 'event' || message?.kind === 'task-event') {
                 if (message.kind !== 'event' && (message.id !== slot.job?.id || message.jobId !== slot.job?.task?.jobId)) {
                     worker.postMessage({ kind: 'emit-ack', sequence: message.sequence, error: 'JOB_EXPIRED' });
                     return;
@@ -123,6 +157,10 @@ export class Scheduler {
     }
     private settle(slot: Slot, value?: unknown, error?: unknown): void {
         const job = slot.job;
+        for (const [id, request] of this.snapshots) if (request.slot === slot) {
+            clearTimeout(request.timer); this.snapshots.delete(id);
+            request.reject(error ?? failure('JOB_TERMINAL'));
+        }
         slot.job = undefined;
         if (job) { if (error) job.reject(error); else job.resolve(value); }
         if (this.stopping) { if (!this.slots.some(slot => slot.job)) this.finish?.(); return; }

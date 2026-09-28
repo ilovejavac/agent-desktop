@@ -1,3 +1,51 @@
+> automation 默认流程现改为普通 `automation.stream` + Renderer 模块级 store：不注册快照、不恢复旧sessionStorage身份、不按最终结果生成条目。保留simulate快照示例及其原生恢复测试。102项/320断言、生产tsc、Electron均退出0；普通页面重挂载从8条到279条再到1000条，线上订阅仍为1；A取消/B完成500。日志 `/tmp/wali-plain-unit.log`、`/tmp/wali-plain-types.log`、`/tmp/wali-plain-electron.log`。
+
+> automation 页面可读性改版：新增发送节奏、真实卸载结果组件、快照恢复计数。Worker 的 produce 为普通task且不累计历史，simulate显式提供业务快照。102项测试/320断言、生产tsc和Electron夹具均退出0；新增原生断言确认隐藏视图继续累计、重挂载不请求快照。日志 `/tmp/wali-page-unit.log`、`/tmp/wali-page-types.log`、`/tmp/wali-page-electron.log`。
+
+> 2026-09-27 参数调整：当前每任务窗口为 **64条**、单条完整编码上限 **256 KiB（262144字节）**；单订阅未ACK投递上限同步为64，窗口最大编码量16 MiB。终态缓存仍为5分钟/100条/4 MiB。下方100条/512KiB及相关实测数值属于调整前记录。
+
+本次参数调整复验：`bun run test:thread` 102通过/320断言、生产TypeScript检查、`bun run test:thread:electron` 均退出0。原生慢订阅扣住64个ACK后恢复；二次重放完整编码262144字节（payload262076），超限1字节明确拒绝。日志 `/tmp/wali-64-unit.log`、`/tmp/wali-64-types.log`、`/tmp/wali-64-electron.log`。本次未重新打包，下面的打包证据属于调整前版本。
+
+# 任务私有流迁移：最终验证（2026-09-27）
+
+本节是最终实现的实测结果。下方原验证记录为历史，旧背压/无重放/activation描述及81项测试数量不代表当前实现。需求映射见 REVIEW.md，参考源码与红测见 STREAM-MIGRATION.md。
+
+## 最终代码命令
+
+环境：本机 macOS arm64，Electron 44.4.3。以下四项均实际执行并退出0：
+
+| 命令 | 结果 | 原始日志 |
+|---|---|---|
+| `bun run test:thread` | 102 pass / 0 fail / 320 assertions，17文件；包括 tests 类型检查 | `/tmp/wali-final-unit.log` |
+| `bunx tsc --noEmit -p tsconfig.json` | 通过，无诊断 | `/tmp/wali-final-types.log` |
+| `bun run test:thread:electron` | fixture构建和类型检查通过；真实Worker/Utility/MessagePort/Renderer夹具 THREAD_ELECTRON_PASS | `/tmp/wali-final-electron.log` |
+| `bun run build:electron -- --dir` | 生产构建与macOS arm64目录打包完成，产物 `release/mac-arm64/wali-client.app` | `/tmp/wali-final-build.log` |
+
+上述是测试日志路径，不是新增的框架缓存或业务持久化。构建仍提示大chunk和缺少Developer ID签名证书；产物未签名。Electron开发夹具出现CSP/React DevTools提示，不据此声称生产安全或签名验收完成。
+
+补充执行 `bun tests/thread/smoke-app.ts release/mac-arm64/wali-client.app/Contents/MacOS/wali-client`，退出0（`/tmp/wali-final-smoke.log`）：正式包任务 succeeded/value=1，`DESKTOP_RELOAD_BLOCKED true`，`APP_SMOKE finished=true/code=0`。`git diff --check` 通过。
+
+## 本轮原生证据
+
+- `DUAL_AUTOMATION`：A取消、B成功500条，B无关控制区因A流产生的额外渲染0；不同内容、切换、独立取消通过。
+- `LIVE_RECONNECT`：同一任务/结果句柄从25条恢复至300条，快照0次；连续、无重复，未重发任务。
+- `SLOW_CONSUMER`：仅慢任务扣住100个ACK，恢复协议共2次（初订阅+恢复），慢/快任务各600条完整接收；生产者及另一个消费者不等待慢订阅。
+- `SNAPSHOT_REFRESH`：真实Renderer重建，初始快照270条，随后1730条增量，共2000条严格衔接；业务持续emit。
+- `RECOVERY_BOUNDARIES`：没有provider返回JOB_SNAPSHOT_UNAVAILABLE；读取快照期间再次淘汰返回JOB_REPLAY_EXPIRED；完整编码512KiB+1返回EVENT_TOO_LARGE。
+- `NATIVE_BINARY_REPLAY`：完整编码524288字节（payload524220字节），双Renderer重放；原payload变更及首接收者变更未破坏留存，ArrayBuffer未被二次转移导致detached。
+- 实际Worker崩溃返回WORKER_EXIT；实际Utility SIGKILL后普通调用DISCONNECTED、活跃job为JOB_PROCESS_LOST，不自动重跑或伪造任务成功。
+- 兼容夹具继续覆盖原生main订阅、普通广播、Hook状态与卸载、页面重挂载、双Renderer、大结果、模块隔离、队列压力及退出。3个独立模块utility；排队超时30005ms；共同退出10014ms。main最大观测延迟13.21ms，仅是本轮样本。
+
+单元测试另覆盖：每job独立100条、无人订阅仍保留、150并发emit不设额外入口拒绝、满池快照控制不排队、异步capture固定cut、游标身份/代次/连续性、旧帧与旧token隔离、断连期间成功/失败/取消、缓存过期/大结果、监听抛错或返回Promise不得ACK、恢复期间新增监听不接旧重放、不可变块快照及RAF未执行时读取/完成。
+
+## 覆盖限制
+
+未在Windows运行；本轮没有人工点击macOS原生托盘菜单或键盘退出，没有验证签名、公证、DMG/NSIS安装。终态TTL使用受控时钟验证，没有等待真实5分钟。没有把窗口50MiB编码预算解释为进程RSS上限，没有对无限并发业务payload或任意模型服务做吞吐保证。历史ASAR/闲置60秒结果保留在下方，不能替代本轮未重跑的专项。任务崩溃后恢复执行与业务持久化不在本次范围。
+
+---
+
+## 以下为迁移前验证归档（非当前流协议）
+
 # 新架构复核与验证记录
 
 环境：macOS arm64、Electron 44.4.3、Bun 1.3.14。逐项 Tasks / Acceptance / Necessary constraints 对照见 [REVIEW.md](./REVIEW.md)。

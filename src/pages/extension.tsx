@@ -10,7 +10,7 @@ import type {NavItem} from "@/widgets/app-layout";
  *
  * 这里只做「外壳管不到、但整个分区共享」的事：
  * 把二级导航投递到 AppLayout 左栏（<Outlet /> 之外的位置，页面内容改不到）。
- * 全应用只有这一个槽位，所以 <NavSlot> 不带 name。
+ * 侧栏导航只有这一个槽位，所以 <NavSlot> 不带 name。
  * header 不在这里 —— 每个页面自己的 header 由页面自己在 <Outlet /> 里渲染。
  */
 export default function LibraryView() {

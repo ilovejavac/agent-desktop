@@ -17,7 +17,6 @@ test('real automation task: concurrent workers isolate streams; control cancels 
         format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent', plugins: [ipcModulesPlugin()] });
     const received = new Map<string, number[]>();
     const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
-        if (message.kind === 'emit-reserve') reply?.({ kind: 'emit-ack', sequence: message.sequence, credit: message.sequence });
         if (message.kind === 'task-event') {
             const list = received.get(message.jobId) ?? [];
             list.push(deserialize(message.data).payload.index);
@@ -109,24 +108,21 @@ test('a real cleanup failure after abort is not disguised as successful cancella
     } finally { await scheduler.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('real worker sends no payload without capacity; full stream and pool still accept cancellation', async () => {
+test('real worker acceptance is independent of consumer ACKs; occupied pool still accepts cancellation', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-backpressure-'));
     const entry = path.join(directory, 'thread-worker.cjs');
     await build({ entryPoints: ['electron/thread/worker.ts'], outfile: entry, bundle: true,
         format: 'cjs', platform: 'node', alias: { '~': process.cwd() }, logLevel: 'silent', plugins: [ipcModulesPlugin()] });
     const stream = new TaskStream();
     stream.subscribe('slow', () => {}); // deliberately withhold consumption ACKs
-    let reservations = 0, payloads = 0;
+    let payloads = 0;
     let full!: () => void;
     const blocked = new Promise<void>(resolve => { full = resolve; });
     const scheduler = new Scheduler(() => new Worker(entry, { workerData: { group: 'automation' } }), (message, reply) => {
-        if (message.kind === 'emit-reserve') {
-            void stream.reserve(message.bytes).then(credit => reply?.({ kind: 'emit-ack', sequence: message.sequence, credit }),
-                error => reply?.({ kind: 'emit-ack', sequence: message.sequence, error: error.code }));
-            if (++reservations === 3) full();
-        } else if (message.kind === 'task-event') {
+        if (message.kind === 'task-event') {
             payloads++;
-            stream.deliver(message.credit, message.data);
+            stream.accept(message.data);
+            if (payloads === 3) full();
             reply?.({ kind: 'emit-ack', sequence: message.sequence });
         }
     }, { maxWorkers: 1, queueLimit: 1, queueWaitMs: 1000, shutdownMs: 100 });
@@ -135,8 +131,8 @@ test('real worker sends no payload without capacity; full stream and pool still 
         const result = scheduler.submit('produce', ['x'.repeat(100_000), 100], { jobId: 'blocked', started() {} }).catch(error => error.code);
         const queued = scheduler.call('produce', []).catch(error => error.code);
         await blocked;
-        expect(payloads).toBe(2); // the third 100KiB payload must remain in the producer, not the utility transport
-        expect(stream.stats().bytes).toBeLessThanOrEqual(256 * 1024);
+        expect(payloads).toBeGreaterThanOrEqual(3); // no consumer ACK, yet acceptance continues
+        expect(stream.stats().bytes).toBeGreaterThan(256 * 1024);
         expect(scheduler.stats()).toEqual({ workers: 1, active: 1, queued: 1 });
         stream.cancel(); scheduler.cancel('blocked');
         expect(await result).toBe('ABORT_ERR');

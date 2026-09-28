@@ -1,11 +1,163 @@
 import { desktop, events, recoverJob } from '../../src/shared/lib/ipc.ts';
-import { createElement, useEffect } from 'react';
+import { createElement, Profiler, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import AutomationPage from '../../src/pages/automation/index.tsx';
+import { AutomationControls } from '../../src/features/automation/index.ts';
+import { automationSession } from '../../src/features/automation/model/session.ts';
 import { useJob } from '../../src/shared/lib/use-job.ts';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
+const modulePorts = new Map<string, MessagePort>();
+window.addEventListener('message', event => {
+    if (event.source === window && event.data?.type === 'wali:thread-port' && event.ports[0]) modulePorts.set(event.data.group, event.ports[0]);
+});
+
+export async function recoveryBoundaries() {
+    const plain = await desktop.probe.noSnapshot();
+    await sleep(150);
+    plain.events.tick(() => {});
+    for (let i = 0; i < 200 && !plain.recoveryError; i++) await sleep(5);
+    const missing = (plain.recoveryError as { code?: string } | undefined)?.code;
+    assert(missing === 'JOB_SNAPSHOT_UNAVAILABLE', `missing provider: ${missing}`);
+    await plain.abort(); await plain.result.catch(() => {});
+    const stale = await desktop.probe.staleSnapshot();
+    let applied = false;
+    stale.snapshots(() => { applied = true; });
+    await sleep(250);
+    const cause = await stale.recover().then(() => null, error => error.code);
+    assert(cause === 'JOB_REPLAY_EXPIRED' && !applied, `stale snapshot must fail before application: ${cause}/${applied}`);
+    await stale.abort(); await stale.result.catch(() => {});
+    const oversized = await desktop.probe.binary(true);
+    const largeError = await oversized.result.then(() => null, error => error.code);
+    assert(largeError === 'EVENT_TOO_LARGE', `encoded limit +1: ${largeError}`);
+    return { missing, stale: cause, oversized: largeError };
+}
+let binaryJob: Awaited<ReturnType<typeof desktop.probe.binary>>;
+let firstBinaryLength = 0;
+export async function beginBinaryReplay() {
+    binaryJob = await desktop.probe.binary(false);
+    binaryJob.events.binary(value => {
+        firstBinaryLength = value.bytes.length;
+        assert(value.bytes[0] === 17 && value.bytes.at(-1) === 17, 'initial transferred bytes mutated');
+        value.bytes.fill(55); // another renderer must still replay 17
+    });
+    await sleep(50);
+    assert(firstBinaryLength > 250_000, 'initial binary event missing');
+    return binaryJob.id;
+}
+export async function readBinaryReplay(id: string) {
+    const job = await recoverJob(id) as Awaited<ReturnType<typeof desktop.probe.binary>>;
+    let length = 0;
+    job.events.binary(value => {
+        length = value.bytes.length;
+        assert(value.bytes[0] === 17 && value.bytes.at(-1) === 17, 'retained bytes detached or mutated by first recipient');
+    });
+    const result = await job.result;
+    assert(result.encodedBytes === 256 * 1024 && length === result.payloadBytes, 'exact encoded limit did not survive native replay');
+    return result;
+}
+
+export async function liveReconnect() {
+    const job = await desktop.automation.simulate('reconnect', 300, 2);
+    const items: string[] = [];
+    let snapshots = 0;
+    const offSnapshot = job.snapshots(value => { snapshots++; items.splice(0, items.length, ...value.items.map(item => item.text)); });
+    const off = job.events.item(item => { assert(item.index === items.length, 'reconnect stream gap or duplicate'); items.push(item.text); });
+    await sleep(60);
+    const before = items.length;
+    assert(before > 0, 'reconnect initial state missing');
+    modulePorts.get('automation')!.dispatchEvent(new Event('messageerror'));
+    const result = await job.result;
+    off(); offSnapshot();
+    assert(items.length === 300 && JSON.stringify(items) === JSON.stringify(Array.from({ length: result.total }, (_, index) => `${result.text} · ${index}`)), 'reconnect must retain original state and replay only suffix');
+    return { before, after: items.length, snapshots, state: job.state };
+}
+
+export async function slowConsumerRecovery() {
+    let slowId: string | undefined;
+    let withheld = 0, recoveries = 0;
+    const original = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function(message: any, ...rest: any[]) {
+        if (message.jobId === slowId) {
+            if (message.kind === 'task-resume') recoveries++;
+            if (message.kind === 'ack' && recoveries < 2) { withheld++; return; }
+        }
+        return original.call(this, message, ...rest);
+    };
+    try {
+        const slow = await desktop.automation.simulate('slow consumer', 600, 2);
+        slowId = slow.id;
+        const fast = await desktop.automation.simulate('fast consumer', 600, 2);
+        let slowCount = 0, fastCount = 0;
+        slow.snapshots(snapshot => { slowCount = snapshot.items.length; });
+        fast.snapshots(snapshot => { fastCount = snapshot.items.length; });
+        slow.events.item(item => { assert(item.index === slowCount, 'slow recovery continuity'); slowCount++; });
+        fast.events.item(item => { assert(item.index === fastCount, 'fast consumer continuity'); fastCount++; });
+        const results = await Promise.all([slow.result, fast.result]);
+        assert(withheld === 64 && recoveries === 2, `slow recovery not exercised: ${withheld}/${recoveries}`);
+        assert(slowCount === 600 && fastCount === 600 && results.every(result => result.total === 600), 'consumer affected producer or other job');
+        return { withheld, recoveries, slowCount, fastCount };
+    } finally { MessagePort.prototype.postMessage = original; }
+}
+
+export async function beginSnapshotRefresh() {
+    const job = await desktop.automation.simulate('renderer rebuild', 2000, 2);
+    await sleep(400); // more than one entire private replay window before any subscription
+    return job.id;
+}
+export async function afterSnapshotRefresh(id: string) {
+    const job = await recoverJob(id) as Awaited<ReturnType<typeof desktop.automation.simulate>>;
+    const items: string[] = [];
+    let snapshots = 0, baseline = 0, increments = 0;
+    const offSnapshot = job.snapshots(value => { snapshots++; baseline = value.items.length; items.splice(0, items.length, ...value.items.map(item => item.text)); });
+    const off = job.events.item(item => { assert(item.index === items.length, 'snapshot handoff gap or duplicate'); items.push(item.text); increments++; });
+    const result = await job.result;
+    off(); offSnapshot();
+    assert(snapshots === 1 && baseline > 64 && increments > 0, `snapshot path not exercised: ${snapshots}/${baseline}/${increments}`);
+    assert(JSON.stringify(items) === JSON.stringify(Array.from({ length: result.total }, (_, index) => `${result.text} · ${index}`)), 'snapshot plus increments must reconstruct complete state');
+    return { snapshots, baseline, increments, total: items.length };
+}
+
+export async function dualAutomation() {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    let controlRenders = 0;
+    flushSync(() => root.render(createElement(Profiler, { id: 'unrelated-B-controls', onRender: () => controlRenders++ }, createElement(AutomationControls, { slot: 'B' }))));
+    const baseline = controlRenders;
+    await automationSession.start('A', 'isolated A', 500, 2);
+    const aId = automationSession.slot('A').getSnapshot().id!;
+    const a = automationSession.entry(aId);
+    await sleep(100);
+    assert(controlRenders === baseline, 'A stream rerendered unrelated B inputs');
+    root.unmount(); host.remove();
+    await automationSession.start('B', 'isolated B', 500, 2);
+    const bId = automationSession.slot('B').getSnapshot().id!;
+    const b = automationSession.entry(bId);
+    const view = document.createElement('div'); document.body.append(view);
+    const page = createRoot(view);
+    try {
+        flushSync(() => page.render(createElement(AutomationPage)));
+        await sleep(80);
+        view.querySelector<HTMLButtonElement>('[data-select="B"]')!.click();
+        await sleep(30);
+        assert(view.querySelector('[data-results]')?.getAttribute('data-results') === bId, 'B selection identity');
+        assert((view.querySelector('[data-results]')?.textContent ?? '').includes('B: isolated B'), 'B displays A content');
+        const beforeHidden = b.data.count.getSnapshot();
+        view.querySelector<HTMLButtonElement>('[data-toggle-results]')!.click();
+        await sleep(80);
+        assert(!view.querySelector('[data-results]'), 'hidden result component still mounted');
+        assert(b.data.count.getSnapshot() > beforeHidden, 'hidden UI stopped receiving events');
+        view.querySelector<HTMLButtonElement>('[data-toggle-results]')!.click();
+        await sleep(30);
+        assert(view.querySelector('[data-results]')?.getAttribute('data-results') === bId, 'remounted result identity');
+        await automationSession.stop(aId);
+        assert(await a.job.result.then(() => '', error => error.code) === 'ABORT_ERR', 'A cancellation');
+        assert((await b.job.result).total === 500, 'B affected by A cancellation');
+        assert(b.data.count.getSnapshot() === 500, 'unobserved/observed B cumulative state');
+        return { a: a.job.state, b: b.job.state, bCount: b.data.count.getSnapshot(), unrelatedControlRenders: controlRenders - baseline };
+    } finally { page.unmount(); view.remove(); }
+}
 export async function ready() {
     assert(await desktop.probe.echo(42) === 42, 'echo');
     assert(await desktop.app.ping() === 'pong', 'legacy app');
@@ -31,17 +183,22 @@ export async function ready() {
     return true;
 }
 export async function delayedAcceptance() {
-    const pending = desktop.automation.produce('delayed renderer', 3);
-    await Promise.resolve(); // send the request, then keep the renderer busy past the old 1s grace period
+    const pending = desktop.automation.produce('delayed renderer', 60);
+    const short = desktop.automation.produce('finishes while renderer is busy', 3);
+    await Promise.resolve(); // Tasks must continue while Renderer cannot consume or subscribe.
     const until = performance.now() + 1200;
     while (performance.now() < until) {}
     const job = await pending;
     const items: number[] = [];
     const off = job.events.item(item => items.push(item.index));
     try {
-        assert(await job.result === 3, 'delayed task result');
-        assert(items.join(',') === '0,1,2', `immediate subscription lost initial events: ${items}`);
-        return items;
+        assert(await job.result === 60, 'delayed running task result');
+        assert(items.join(',') === Array.from({ length: 60 }, (_, i) => i).join(','), `running window replay lost events: ${items}`);
+        const completed = await short;
+        assert(await completed.result === 3, 'short job must complete without renderer activation');
+        // Completed jobs release their log. The result is authoritative; no final snapshot is cached.
+        assert(completed.state === 'succeeded', 'completed task state');
+        return { runningReplay: items.length, completedWithoutRenderer: 3 };
     } finally { off(); }
 }
 export async function oversizedResult() {
@@ -157,41 +314,41 @@ export async function nativeDuplicateSubscriptions() {
     } finally { off1(); off2(); }
 }
 export async function pendingPageUnmount() {
-    sessionStorage.removeItem('automationJobId');
     const element = document.createElement('div'); document.body.append(element);
     const root = createRoot(element);
     let subscriptions = 0;
     const original = MessagePort.prototype.postMessage;
     MessagePort.prototype.postMessage = function(message: any, ...rest: any[]) {
-        if (message?.kind === 'task-subscribe') subscriptions++;
+        if (message?.kind === 'task-subscribe' || message?.kind === 'task-resume') subscriptions++;
         return original.call(this, message, ...rest);
     };
     let id: string | null = null;
+    const previousId = automationSession.slot('A').getSnapshot().id;
     try {
         flushSync(() => root.render(createElement(AutomationPage)));
         element.querySelector('button')!.click();
         root.unmount(); element.remove(); // submission has started but the handle has not arrived
         for (let attempt = 0; attempt < 100 && !id; attempt++) {
             await sleep(10);
-            id = sessionStorage.getItem('automationJobId');
+            const currentId = automationSession.slot('A').getSnapshot().id;
+            id = currentId !== previousId ? currentId : null;
         }
         assert(id, 'submitted job id was not saved');
     } finally { MessagePort.prototype.postMessage = original; }
     const job = await recoverJob(id);
-    assert(await job.result === 100, 'pending page unmount must preserve background work');
-    // The app-owned session holds exactly one item+done subscription; the page itself adds none.
-    assert(subscriptions === 2, `unmounted page must not own private subscriptions: ${subscriptions}`);
-    return { subscriptions, result: 100 };
+    assert((await job.result as { total: number }).total === 1000, 'pending page unmount must preserve background work');
+    // Initial item+done listeners share one recovery subscription owned by the app session.
+    assert(subscriptions === 1, `unmounted page must not own private subscriptions: ${subscriptions}`);
+    return { subscriptions, result: 1000 };
 }
 export async function pageRemount() {
-    sessionStorage.removeItem('automationJobId');
     const itemsIn = (host: HTMLElement) => [...host.querySelectorAll('li')]
         .map(item => item.textContent ?? '').filter(text => text.startsWith('#'));
     const statusIn = (host: HTMLElement) => host.textContent?.match(/状态：\S+/)?.[0] ?? 'no-status';
     let subscriptions = 0;
     const original = MessagePort.prototype.postMessage;
     MessagePort.prototype.postMessage = function(message: any, ...rest: any[]) {
-        if (message?.kind === 'task-subscribe') subscriptions++;
+        if (message?.kind === 'task-subscribe' || message?.kind === 'task-resume') subscriptions++;
         return original.call(this, message, ...rest);
     };
     const host = document.createElement('div'); document.body.append(host);
@@ -202,7 +359,7 @@ export async function pageRemount() {
         const live = performance.now() + 2000;
         while (itemsIn(host).length < 2 && performance.now() < live) await sleep(20);
         const before = itemsIn(host).length;
-        assert(before >= 2 && before < 100, `page stream did not start: ${before} items, ${statusIn(host)}`);
+        assert(before >= 2 && before < 1000, `page stream did not start: ${before} items, ${statusIn(host)}`);
         root.unmount(); host.remove();
         await sleep(700); // the page is gone; the app-owned task keeps producing without it
         const back = document.createElement('div'); document.body.append(back);
@@ -212,10 +369,10 @@ export async function pageRemount() {
             const atReturn = itemsIn(back).length;
             const subscribedAtReturn = subscriptions;
             const until = performance.now() + 5000;
-            while (itemsIn(back).length < 100 && performance.now() < until) await sleep(20);
+            while (itemsIn(back).length < 1000 && performance.now() < until) await sleep(20);
             const after = itemsIn(back);
-            assert(after.length === 100, `page remount lost the stream: ${atReturn} -> ${after.length} (${statusIn(back)})`);
-            assert(after[0].includes('#000') && after[99].includes('#099'), `remount replayed a partial stream: ${after[0]}`);
+            assert(after.length === 1000, `page remount lost the stream: ${atReturn} -> ${after.length} (${statusIn(back)})`);
+            assert(after[0].includes('#000') && after[999].includes('#999'), `remount replayed a partial stream: ${after[0]}`);
             assert(subscriptions === subscribedAtReturn, `page remount re-subscribed the same job: ${subscribedAtReturn} -> ${subscriptions}`);
             return { before, atReturn, after: after.length, subscriptions };
         } finally { restored.unmount(); back.remove(); }
@@ -293,7 +450,9 @@ export async function afterRefresh(input: { before: number; jobId: string }) {
     return { before: input.before, after, replay, taskResult: 30 };
 }
 let crashResult: Promise<unknown>;
-export function beginUtilityCrash() {
+let lostJob: Awaited<ReturnType<typeof desktop.probe.stateProbe>>;
+export async function beginUtilityCrash() {
+    lostJob = await desktop.probe.stateProbe();
     crashResult = desktop.probe.wait(3000).then(() => 'unexpected-success', e => e.code);
     return true;
 }
@@ -301,7 +460,10 @@ export async function afterUtilityCrash() {
     assert(await crashResult === 'DISCONNECTED', 'old utility request must fail');
     // Awaiting readiness, not retrying the previous business request.
     assert(await desktop.probe.echo(9) === 9, 'utility recovery');
-    return 'DISCONNECTED';
+    const taskError = await lostJob.result.then(() => 'unexpected-success', error => error.code);
+    assert(taskError === 'JOB_PROCESS_LOST', `running task loss must be explicit: ${taskError}`);
+    assert(lostJob.connection === 'failed' && lostJob.state !== 'succeeded', 'lost task cannot invent completion');
+    return { ordinary: 'DISCONNECTED', task: taskError };
 }
 export async function queueTimeout(capacity: number) {
     for (let i = 0; i < capacity; i++) void desktop.probe.hang().catch(() => {});

@@ -16,3 +16,22 @@ void result.then(job => {
     const value: Promise<number> = job.result;
     void id; void value;
 });
+
+const resumable = task.withSnapshot<{ items: string[] }>()(async (_signal, snapshot, text: string) => {
+    snapshot.provide(() => snapshot.capture({ items: [text] }));
+    // @ts-expect-error business snapshot contract cannot be replaced by an arbitrary event
+    snapshot.capture({ index: 1 });
+    return text.length;
+});
+declare const remoteResumable: RemoteMethod<typeof resumable, { item: string }>;
+void remoteResumable('hello').then(job => {
+    job.snapshots((value, cursor) => {
+        const items: string[] = value.items;
+        const sequence: number = cursor.sequence;
+        void items; void sequence;
+    });
+    // @ts-expect-error snapshots retain their own payload type
+    job.snapshots((value: number) => {});
+    const typed: JobId<number, { item: string }, { items: string[] }> = job.id;
+    void typed;
+});

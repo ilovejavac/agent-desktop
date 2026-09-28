@@ -2,7 +2,7 @@ import type { IpcEvents, IpcModules } from '~/service.generated.ts';
 import { threadGroups, directGroups } from '~/service.generated.ts';
 import { DirectClient } from './direct-client.ts';
 import type { JobId, RemoteJob, RemoteMethod } from '~/electron/thread/contract.ts';
-export type { RemoteJob } from '~/electron/thread/contract.ts';
+export type { RemoteJob, TaskCursor, JobConnectionState } from '~/electron/thread/contract.ts';
 
 const clients = new Map<string, DirectClient>();
 const nonces = new Map<string, string>();
@@ -30,7 +30,7 @@ if (typeof window !== 'undefined' && window.waliIpc) {
     window.addEventListener('message', receivePort);
     import.meta.hot?.dispose(() => {
         window.removeEventListener('message', receivePort);
-        for (const direct of clients.values()) direct.disconnect();
+        for (const direct of clients.values()) direct.dispose();
     });
 }
 
@@ -73,7 +73,7 @@ export type EventSubscriber<E> = {
 };
 
 /** Reconnect by the framework-generated id. An ordinary string carries no type proof. */
-export function recoverJob<R, E>(id: JobId<R, E>): Promise<RemoteJob<R, E>>;
+export function recoverJob<R, E, S>(id: JobId<R, E, S>): Promise<RemoteJob<R, E, S>>;
 export function recoverJob(id: string): Promise<RemoteJob>;
 export function recoverJob(id: string): Promise<RemoteJob> {
     const parts = id.split('/');

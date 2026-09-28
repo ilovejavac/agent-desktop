@@ -3,6 +3,115 @@ import { serialize } from 'node:v8';
 import { TaskTable, moduleOfJob } from '../../electron/thread/task-table.ts';
 import { TaskStream } from '../../electron/thread/task-stream.ts';
 
+test('cursor replay validates identity, eviction and ordering without draining the log', async () => {
+    const stream = new TaskStream();
+    const beginning = stream.cursor();
+    for (let index = 0; index < 69; index++) await stream.emit('item', index);
+    const after = { ...beginning, sequence: 5 };
+    const first: any[] = [], second: any[] = [];
+    stream.resume('first', message => first.push(message), after);
+    stream.resume('second', message => second.push(message), after);
+    expect(first.map(event => event.sequence)).toEqual(Array.from({ length: 64 }, (_, i) => i + 6));
+    expect(second.map(event => event.payload)).toEqual(Array.from({ length: 64 }, (_, i) => i + 5));
+    expect(() => stream.resume('evicted', () => {}, beginning)).toThrow('JOB_REPLAY_EXPIRED');
+    expect(() => stream.resume('future', () => {}, { ...after, sequence: 70 })).toThrow('INVALID_CURSOR');
+    expect(() => stream.resume('wrong', () => {}, { ...after, jobId: 'another' })).toThrow('INVALID_CURSOR');
+    expect(() => stream.resume('generation', () => {}, { ...after, generation: 'old' })).toThrow('JOB_PROCESS_LOST');
+    stream.ack('first', 6);
+    stream.unsubscribe('second');
+    expect(stream.stats().count).toBe(64);
+    stream.close();
+});
+
+test('slow subscriber is closed once while a fast subscriber and producer keep progressing', async () => {
+    const stream = new TaskStream();
+    const slow: any[] = [], fast: any[] = [];
+    stream.subscribe('slow', event => slow.push(event));
+    stream.subscribe('fast', (event: any) => { fast.push(event); stream.ack('fast', event.sequence); });
+    for (let index = 0; index < 150; index++) await stream.emit('item', index);
+    expect(fast.map(event => event.payload)).toEqual(Array.from({ length: 150 }, (_, i) => i));
+    expect(slow.filter(event => event.kind === 'task-event')).toHaveLength(64);
+    expect(slow.filter(event => event.kind === 'task-recovery-needed')).toMatchObject([
+        { error: { code: 'CLIENT_TOO_SLOW' }, cursor: { sequence: 0 } },
+    ]);
+    expect(stream.stats().count).toBe(64);
+    stream.close();
+});
+
+test('accepted bytes replay original values independently of source and recipient mutation', async () => {
+    const stream = new TaskStream();
+    const before = stream.cursor();
+    const payload = { bytes: new Uint8Array([1, 2, 3]), text: 'original' };
+    const accepted = stream.emit('item', payload);
+    payload.bytes.fill(9); payload.text = 'changed';
+    await accepted;
+    stream.resume('mutating', (event: any) => { event.payload.bytes.fill(8); event.payload.text = 'recipient'; }, before);
+    const replay: any[] = [];
+    stream.resume('other', event => replay.push(event), before);
+    expect(replay[0].payload).toEqual({ bytes: new Uint8Array([1, 2, 3]), text: 'original' });
+    expect(replay[0].cursor).toEqual({ ...before, sequence: 1 });
+    stream.close();
+});
+
+test('replay contract: offline jobs independently retain their latest 64 accepted events', async () => {
+    const a = new TaskStream(), b = new TaskStream();
+    try {
+        for (let index = 0; index < 120; index++) await a.emit('item', index);
+        await b.emit('item', 'B');
+        expect(a.stats().count).toBe(64);
+        expect(b.stats().count).toBe(1);
+        a.unsubscribe('absent');
+        expect(a.stats().count).toBe(64);
+    } finally { a.close(); b.close(); }
+});
+
+test('replay contract: emit finishes without a slow consumer ACK', async () => {
+    const stream = new TaskStream();
+    let accepted = 0;
+    stream.subscribe('slow', () => {});
+    const producing = (async () => {
+        for (let index = 0; index < 150; index++) {
+            await stream.emit('item', index);
+            accepted++;
+        }
+    })();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([producing, new Promise<void>(resolve => { timer = setTimeout(resolve, 100); })]);
+        expect(accepted).toBe(150);
+        expect(stream.stats().count).toBe(64);
+    } finally {
+        clearTimeout(timer);
+        stream.cancel();
+        await producing.catch(() => {});
+        stream.close();
+    }
+});
+
+test('replay contract: 256 KiB encoded event is accepted, one byte more is rejected', async () => {
+    const stream = new TaskStream();
+    const limit = 256 * 1024;
+    const overhead = serialize({ channel: 'item', payload: new Uint8Array(limit) }).byteLength - limit;
+    const payload = new Uint8Array(limit - overhead);
+    expect(serialize({ channel: 'item', payload }).byteLength).toBe(limit);
+    try {
+        await stream.emit('item', payload);
+        await expect(stream.emit('item', new Uint8Array(payload.length + 1))).rejects.toMatchObject({ code: 'EVENT_TOO_LARGE' });
+        expect(stream.stats()).toEqual({ count: 1, bytes: limit });
+    } finally { stream.close(); }
+});
+
+test('replay contract: retained event budget has no aggregate 256 KiB cap', async () => {
+    const stream = new TaskStream();
+    try {
+        for (let index = 0; index < 4; index++) await stream.emit('item', new Uint8Array(200 * 1024));
+        expect(stream.stats().count).toBe(4);
+        expect(stream.stats().bytes).toBeGreaterThan(256 * 1024);
+        stream.close();
+        expect(stream.stats()).toEqual({ count: 0, bytes: 0 });
+    } finally { stream.close(); }
+});
+
 test('malformed utility job ids fail with a stable protocol error', () => {
     expect(() => moduleOfJob('wali-job/%/g/x')).toThrow('INVALID_JOB_ID');
 });
@@ -73,126 +182,38 @@ test('worker loss during cancellation is failure, not proof that cooperative cle
     expect(table.get(record.id)).toMatchObject({ state: 'failed', error: { code: 'WORKER_EXIT' } });
 });
 
-test('capacity is reserved before payload transfer; cancellation rejects blocked credits with AbortError', async () => {
-    const stream = new TaskStream(1, 256);
-    const messages: unknown[] = [];
-    stream.subscribe('one', message => messages.push(message));
-    const first = await stream.reserve(100);
-    expect(stream.stats()).toEqual({ count: 1, bytes: 100 });
-    expect(messages).toEqual([]); // reservation is metadata, not transferred event data
-    const blocked = stream.reserve(100);
-    stream.cancel();
-    await expect(blocked).rejects.toMatchObject({ code: 'ABORT_ERR', name: 'AbortError' });
-    expect(() => stream.deliver(first, serialize({ channel: 'item', payload: 1 }))).toThrow();
-    expect(messages).toEqual([]);
-    stream.close();
-});
-
-test('late subscribers never receive already reserved events', async () => {
+test('normal listeners start after accepted history; unsubscribing does not release the window', async () => {
     const stream = new TaskStream();
-    const old: unknown[] = [], late: unknown[] = [];
-    stream.subscribe('old', message => old.push(message));
-    const credit = await stream.reserve(100);
-    stream.subscribe('late', message => late.push(message));
-    stream.deliver(credit, serialize({ channel: 'item', payload: 1 }));
-    expect(old.length).toBe(1);
-    expect(late.length).toBe(0);
-    stream.close();
-});
-
-test('unacknowledged delivery consumes capacity; detach and cancellation unblock emit', async () => {
-    const stream = new TaskStream(1, 256);
+    await stream.emit('item', 'old');
     const received: any[] = [];
-    stream.subscribe('one', message => received.push(message));
-    await stream.emit('item', 1);
-    let completed = false;
-    const waiting = stream.emit('item', 2).then(() => { completed = true; });
-    await Promise.resolve();
-    expect(completed).toBe(false);
-    expect(stream.stats().count).toBe(1);
-    stream.ack('wrong', 1);
-    expect(stream.stats().count).toBe(1);
-    stream.ack('one', 1);
-    await waiting;
-    expect(received.length).toBe(2);
-    const blocked = stream.emit('item', 3);
-    stream.cancel();
-    await expect(blocked).rejects.toMatchObject({ code: 'ABORT_ERR' });
+    expect(stream.subscribe('one', event => received.push(event))).toBe(1);
+    await stream.emit('item', 'new');
+    expect(received.map(event => event.payload)).toEqual(['new']);
+    stream.ack('one', 2);
     stream.unsubscribe('one');
-    expect(stream.stats().count).toBe(0);
-});
-test('byte budget counts unacknowledged deliveries and cancellation wakes blocked producers', async () => {
-    const stream = new TaskStream(50, 120);
-    const messages: any[] = [];
-    stream.subscribe('slow', message => messages.push(message));
-    await stream.emit('x', 'a'.repeat(40));
-    let completed = false;
-    const pending = stream.emit('x', 'b'.repeat(40)).then(() => { completed = true; });
-    await Promise.resolve();
-    expect(completed).toBe(false);
-    expect(stream.stats().bytes).toBeGreaterThan(0);
-    stream.ack('slow', messages[0].sequence);
-    await pending;
-    expect(messages.length).toBe(2);
-    stream.unsubscribe('slow');
-    expect(stream.stats().bytes).toBe(0);
-});
-
-test('a blocked event does not become history for a replacement subscription', async () => {
-    const stream = new TaskStream(1);
-    const late: unknown[] = [];
-    stream.subscribe('same-connection', () => {});
-    await stream.emit('item', 1);
-    const blocked = stream.emit('item', 2);
-    stream.unsubscribe('same-connection');
-    stream.subscribe('same-connection', message => late.push(message));
-    await blocked;
-    expect(late).toEqual([]);
+    expect(stream.stats().count).toBe(2);
     stream.close();
-});
-
-test('event payload is snapshotted before waiting for a byte reservation', async () => {
-    const stream = new TaskStream(1, 256);
-    const received: any[] = [];
-    stream.subscribe('one', message => received.push(message));
-    await stream.emit('item', 1);
-    const payload = { text: 'small' };
-    const waiting = stream.emit('item', payload);
-    payload.text = 'x'.repeat(1024);
-    stream.ack('one', 1);
-    await waiting;
-    expect(received[1].payload.text).toBe('small');
-    expect(stream.stats().bytes).toBeLessThanOrEqual(256);
-    stream.close();
-});
-
-test('production count limit includes every recipient until the last ACK or detach', async () => {
-    const stream = new TaskStream();
-    stream.subscribe('fast', () => {});
-    stream.subscribe('slow', () => {});
-    for (let index = 0; index < 50; index++) await stream.emit('item', index);
-    let resumed = false;
-    const waiting = stream.emit('item', 50).then(() => { resumed = true; });
-    for (let sequence = 1; sequence <= 50; sequence++) stream.ack('fast', sequence);
-    await Promise.resolve();
-    expect(stream.stats().count).toBe(50);
-    expect(resumed).toBe(false);
-    stream.unsubscribe('slow');
-    await waiting;
-    expect(stream.stats().count).toBe(1);
-    stream.close();
-});
-
-test('offline events have no replay; oversize events fail', async () => {
-    const stream = new TaskStream(1, 100);
-    await stream.emit('item', 1);
-    const received: unknown[] = [];
-    stream.subscribe('one', message => received.push(message));
-    expect(received).toEqual([]);
-    await expect(stream.emit('item', 'x'.repeat(100))).rejects.toMatchObject({ code: 'EVENT_TOO_LARGE' });
-    await stream.emit('item', 2);
-    const waiting = stream.emit('item', 3);
-    stream.unsubscribe('one');
-    await waiting;
     expect(stream.stats()).toEqual({ count: 0, bytes: 0 });
+});
+
+test('cancellation rejects future acceptance without masquerading as a consumer credit wait', async () => {
+    const stream = new TaskStream();
+    const received: any[] = [];
+    stream.subscribe('one', event => received.push(event));
+    await stream.emit('item', 1);
+    stream.cancel();
+    await expect(stream.emit('item', 2)).rejects.toMatchObject({ code: 'ABORT_ERR', name: 'AbortError' });
+    expect(received.map(event => event.payload)).toEqual([1]);
+    stream.close();
+    expect(stream.stats()).toEqual({ count: 0, bytes: 0 });
+});
+
+test('concurrent emits are accepted in invocation order without a new entry count rejection', async () => {
+    const stream = new TaskStream();
+    const before = stream.cursor();
+    await Promise.all(Array.from({ length: 150 }, (_, index) => stream.emit('item', index)));
+    const received: any[] = [];
+    stream.resume('replay', event => received.push(event), { ...before, sequence: 86 });
+    expect(received.map(event => event.payload)).toEqual(Array.from({ length: 64 }, (_, i) => i + 86));
+    stream.close();
 });

@@ -4,4 +4,5 @@ export { AppLayout } from "./app-layout.tsx";
 export { NavSlot } from "./slots.tsx";
 export { NavList, NavigateBar } from "./sidebar";
 export { PageHeader } from "./page-header.tsx";
+export { SidebarToolsSlot } from "../window-titlebar-slots.tsx";
 export type { NavItem } from "./types.ts";

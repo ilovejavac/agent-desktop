@@ -7,6 +7,28 @@ function setup(extra = {}) {
     return new Scheduler(() => new Worker(new URL('./worker.cjs', import.meta.url)), () => {},
         { maxWorkers: 1, queueLimit: 1, queueWaitMs: 40, shutdownMs: 80, ...extra });
 }
+test('snapshot control reaches the owning busy worker without entering a full queue', async () => {
+    const sent: any[][] = [];
+    const workers: EventEmitter[] = [];
+    const pool = new Scheduler(() => {
+        const messages: any[] = [];
+        const worker = Object.assign(new EventEmitter(), { postMessage(message: unknown) { messages.push(message); }, terminate: async () => 0 });
+        sent.push(messages); workers.push(worker);
+        return worker as unknown as Worker;
+    }, () => {}, { maxWorkers: 2, queueLimit: 1, shutdownMs: 10 });
+    const a = pool.submit('run', [], { jobId: 'A', started() {} }).catch(() => {});
+    const b = pool.submit('run', [], { jobId: 'B', started() {} }).catch(() => {});
+    const queued = pool.call('wait', []).catch(() => {});
+    try {
+        const pending = pool.snapshot('B');
+        const request = sent[1].find(message => message.kind === 'snapshot');
+        expect(request).toMatchObject({ jobId: 'B', id: sent[1][0].id });
+        expect(sent[0].filter(message => message.kind === 'snapshot')).toHaveLength(0);
+        expect(pool.stats()).toEqual({ workers: 2, active: 2, queued: 1 });
+        workers[1].emit('message', { ...request, kind: 'snapshot-result', snapshot: { sequence: 7, data: new Uint8Array([1]) } });
+        expect(await pending).toEqual({ sequence: 7, data: new Uint8Array([1]) });
+    } finally { await pool.shutdown(); await Promise.all([a, b, queued]); }
+});
 test('independent pools; returned Promise owns slot; bounded queue and expiry', async () => {
     const s = setup(), other = setup();
     try {

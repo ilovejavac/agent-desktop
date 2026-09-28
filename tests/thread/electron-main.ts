@@ -73,6 +73,13 @@ app.whenReady().then(async () => {
         if (!hook.lateSubscriptionRejected || wrongIdentity !== 0) throw new Error('Hook scope/identity leaked across lifecycle');
         console.log('PAGE_REMOUNT', await call('fixture.pageRemount()'));
         console.log('PENDING_PAGE_UNMOUNT', await call('fixture.pendingPageUnmount()'));
+        console.log('DUAL_AUTOMATION', await call('fixture.dualAutomation()'));
+        console.log('LIVE_RECONNECT', await call('fixture.liveReconnect()'));
+        console.log('SLOW_CONSUMER', await call('fixture.slowConsumerRecovery()'));
+        console.log('RECOVERY_BOUNDARIES', await call('fixture.recoveryBoundaries()'));
+        const snapshotJobId = await call('fixture.beginSnapshotRefresh()');
+        await open();
+        console.log('SNAPSHOT_REFRESH', await call(`fixture.afterSnapshotRefresh(${JSON.stringify(snapshotJobId)})`));
         const second = new BrowserWindow({ show: false, webPreferences: {
             preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true,
         } });
@@ -80,6 +87,8 @@ app.whenReady().then(async () => {
         try {
             await second.loadFile(path.join(__dirname, 'index.html'));
             await second.webContents.executeJavaScript(renderer);
+            const binaryId = await call('fixture.beginBinaryReplay()');
+            console.log('NATIVE_BINARY_REPLAY', await second.webContents.executeJavaScript(`fixture.readBinaryReplay(${JSON.stringify(binaryId)})`));
             const jobId = await call('fixture.startObserved()');
             await second.webContents.executeJavaScript(`fixture.observe(${JSON.stringify(jobId)})`);
             await sleep(150);

@@ -6,6 +6,8 @@
  *   2. navigator.language(s) —— 没手动选过就跟随系统语言（Electron 里就是操作系统语言）
  *   3. 都不匹配 → fallbackLng（zh-CN）
  *
+ * 文案在 messages.ts（单文件，key 在前、每个 key 自带全部语言），这里只负责初始化。
+ *
  * 用法：
  *   - 组件里：`const { t } = useTranslation();` → `t("beui.toolResult.status.running")`
  *   - 语言开关：`const { locale, setLocale, followSystem } = useLocale();`
@@ -17,8 +19,7 @@
 import i18n from "i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 import { initReactI18next } from "react-i18next";
-import en from "./locales/en.ts";
-import zhCN from "./locales/zh-CN.ts";
+import { resources } from "./messages.ts";
 import { DEFAULT_LOCALE, LOCALES, normalizeLocale, STORAGE_KEY } from "./types.ts";
 
 export { LOCALE_LABELS, LOCALES, STORAGE_KEY, detectSystemLocale, normalizeLocale } from "./types.ts";
@@ -29,10 +30,7 @@ void i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources: {
-      "zh-CN": { translation: zhCN },
-      en: { translation: en },
-    },
+    resources,
     supportedLngs: [...LOCALES],
     fallbackLng: DEFAULT_LOCALE,
     /**

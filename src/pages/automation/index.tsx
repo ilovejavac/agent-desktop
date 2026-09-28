@@ -1,42 +1,105 @@
 import { useState } from 'react';
-import { automationSession, useAutomationSession } from '@/features/automation/index.ts';
+import { useTranslation } from 'react-i18next';
+import { PageHeader } from '@/widgets/app-layout';
+import {
+    AutomationControls,
+    AutomationJobResults,
+    AutomationJobStatus,
+    type AutomationSlot,
+    useAutomationSlot,
+} from '@/features/automation/index.ts';
 
-/**
- * 演示：渲染层发起请求 → 应用级任务在后台持续产出 → 页面渲染私有事件流。
- *
- * 任务和它的订阅都属于应用（automationSession），不属于这个组件：
- * 切走页面只是不再渲染，事件仍然被累积；切回来直接渲染累积结果。
- * 只有 reload 会丢累积内容（框架不重放事件），那时用 sessionStorage 里的 jobId 重连。
- */
+const button =
+    'rounded-lg border border-border px-3 py-2 text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring';
+
+/** 页面只管理看谁、是否显示；接收和累计始终属于应用级 session。 */
 export default function AutomationPage() {
-    const [text, setText] = useState('hello world');
-    const [count, setCount] = useState(100);
-    const { status, items, dispatchMs, elapsedMs, error } = useAutomationSession();
+    const { t } = useTranslation();
+    const [selected, setSelected] = useState<AutomationSlot>('A');
+    const [visible, setVisible] = useState(true);
+
     return (
-        <div className="flex h-full flex-col gap-4 p-6">
-            <div className="flex flex-wrap items-center gap-2">
-                <input className="w-64 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
-                    value={text} placeholder="要重复发送的内容" onChange={event => setText(event.target.value)} />
-                <input className="w-24 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
-                    type="number" min={1} max={5000} value={count}
-                    onChange={event => setCount(Math.max(1, Number(event.target.value) || 1))} />
-                <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-40"
-                    type="button" disabled={status === 'running'}
-                    onClick={() => { void automationSession.start(text, count); }}>发送</button>
-                <button className="rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-40"
-                    type="button" disabled={status !== 'running'}
-                    onClick={() => { void automationSession.stop(); }}>停止</button>
+        <div className="min-h-full bg-background text-foreground">
+            <PageHeader title={t('nav.automation')} />
+            <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
+                <header className="space-y-2">
+                    <p className="text-xs font-medium tracking-widest text-muted-foreground">AUTOMATION / 普通 TASK + 应用级 STORE</p>
+                    <h1 className="text-2xl font-semibold tracking-tight">后台继续，页面随时切换</h1>
+                    <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                        启动两个独立任务， 切换查看或暂时隐藏结果。事件持续写入 Renderer 的应用级 store，页面只负责展示。
+                    </p>
+                </header>
+
+                <section className="space-y-3" aria-label="启动独立任务">
+                    <div className="flex items-baseline justify-between gap-3">
+                        <h2 className="text-sm font-semibold">1. 启动任务</h2>
+                        <span className="text-xs text-muted-foreground">确定性模拟数据 · 不连接模型</span>
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        <AutomationControls slot="A" />
+                        <AutomationControls slot="B" />
+                    </div>
+                </section>
+
+                <section className="overflow-hidden rounded-xl border border-border" aria-label="任务结果观察区">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/20 p-4">
+                        <div className="space-y-2">
+                            <h2 className="text-sm font-semibold">2. 观察累计内容</h2>
+                            <div className="flex gap-2" aria-label="选择任务">
+                                {(['A', 'B'] as const).map((slot) => (
+                                    <button
+                                        type="button"
+                                        key={slot}
+                                        className={`${button} ${selected === slot ? 'bg-foreground text-background hover:bg-foreground/90' : ''}`}
+                                        aria-pressed={selected === slot}
+                                        data-select={slot}
+                                        onClick={() => setSelected(slot)}>
+                                        查看 {slot}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            className={button}
+                            data-toggle-results
+                            aria-expanded={visible}
+                            aria-controls="automation-result-view"
+                            onClick={() => setVisible((value) => !value)}>
+                            {visible ? '隐藏结果视图' : '重新显示结果'}
+                        </button>
+                    </div>
+                    <div id="automation-result-view" className="flex min-h-[240px] flex-col gap-4 p-4">
+                        {visible ? (
+                            <SelectedJob slot={selected} />
+                        ) : (
+                            <div className="m-auto max-w-md space-y-3 text-center">
+                                <p className="font-medium">结果组件已卸载，任务继续运行</p>
+                                <p className="text-sm leading-6 text-muted-foreground">
+                                    等几秒再显示结果，查看期间累计的内容。这里保留的是应用级 store，重新显示时直接读取这份本地数据。
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                </section>
             </div>
-            <div className="text-xs text-muted-foreground">
-                状态：{status} · 已收到 {items.length} 条
-                {dispatchMs === null ? '' : ` · 提交耗时 ${dispatchMs}ms`}
-                {elapsedMs === null ? '' : ` · 后台运行 ${elapsedMs}ms`}
-            </div>
-            {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">{error}</div>}
-            <ul className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-xs text-foreground">
-                {items.length === 0 ? <li className="text-muted-foreground">点击发送后接收当前任务的私有事件。</li> :
-                    items.map(item => <li key={item.index}>#{String(item.index).padStart(3, '0')} {item.text}</li>)}
-            </ul>
         </div>
+    );
+}
+
+function SelectedJob({ slot }: { slot: AutomationSlot }) {
+    const view = useAutomationSlot(slot);
+    if (!view.id)
+        return (
+            <div className="m-auto space-y-2 text-center">
+                <p className="text-sm font-medium">任务 {slot} 还没有内容</p>
+                <p className="text-xs text-muted-foreground">点击上方“开始 {slot}”，观察每条事件如何进入累计列表。</p>
+            </div>
+        );
+    return (
+        <>
+            <AutomationJobStatus key={`status-${view.id}`} id={view.id} />
+            <AutomationJobResults key={view.id} id={view.id} />
+        </>
     );
 }

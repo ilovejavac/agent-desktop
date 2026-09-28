@@ -1,16 +1,18 @@
+import { Outlet } from "react-router-dom";
 import { NavSlotProvider } from "./slots.tsx";
 import { Sidebar } from "./sidebar";
+import { FadingScrollArea } from "./fading-scroll-area.tsx";
 
 export function AppLayout() {
   return (
     <NavSlotProvider>
-      <div className="flex h-screen bg-gray-100">
+      <div className={`flex bg-gray-100/40 ${window.waliIpc ? "min-h-0 flex-1" : "h-screen"}`}>
         <Sidebar />
 
-        {/* 内容区是唯一的滚动容器，页面自己的 PageHeader 才能 sticky。 */}
-        <section className="bg-[#fbfbfb] px-3 my-2 mr-2 rounded-lg shadow flex-1 overflow-y-auto">
+        {/* 内容区是唯一的滚动容器。 */}
+        <FadingScrollArea>
           <Outlet />
-        </section>
+        </FadingScrollArea>
       </div>
     </NavSlotProvider>
   );

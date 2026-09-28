@@ -4,9 +4,10 @@ import type { DirectEvents } from '~/service.generated.ts';
 import { directGroups } from '~/service.generated.ts';
 import { channelOf } from '~/electron/ipc/channel.ts';
 import { executionContext } from './context.ts';
+import { TASK_EVENT_BYTES } from './contract.ts';
 type Emitter<E> = { [G in keyof E]: { [K in keyof E[G]]: (payload: E[G][K]) => Promise<void> } };
 let sequence = 0;
-const pending = new Map<number, { resolve(credit: number | undefined): void; reject(error: unknown): void }>();
+const pending = new Map<number, { resolve(): void; reject(error: unknown): void }>();
 parentPort?.on('message', message => {
     if (message?.kind !== 'emit-ack') return;
     const request = pending.get(message.sequence);
@@ -15,13 +16,13 @@ parentPort?.on('message', message => {
     if (message.error) request.reject(Object.assign(new Error(message.error), {
         code: message.error, name: message.error === 'ABORT_ERR' ? 'AbortError' : 'Error',
     }));
-    else request.resolve(message.credit);
+    else request.resolve();
 });
-function request(message: Record<string, unknown>): Promise<number | undefined> {
+function request(message: Record<string, unknown>, transfer: ArrayBuffer[]): Promise<void> {
     const current = ++sequence;
     return new Promise((resolve, reject) => {
         pending.set(current, { resolve, reject });
-        try { parentPort!.postMessage({ ...message, sequence: current }); }
+        try { parentPort!.postMessage({ ...message, sequence: current }, transfer); }
         catch (error) { pending.delete(current); reject(error); }
     });
 }
@@ -33,13 +34,16 @@ export const emit: Emitter<DirectEvents> = new Proxy({} as Emitter<DirectEvents>
             const channel = channelOf(group, event, 'events');
             const execution = executionContext.getStore();
             if (!execution) { parentPort.postMessage({ kind: 'event', channel, payload }); return; }
+            if (execution.closed) throw Object.assign(new Error('JOB_TERMINAL'), { code: 'JOB_TERMINAL' });
             execution.signal.throwIfAborted();
             const identity = { id: execution.id, jobId: execution.jobId, channel };
-            // Serialize once, before yielding: getters/mutation cannot change the credited payload.
-            const data = serialize({ channel, payload });
-            const credit = await request({ kind: 'emit-reserve', ...identity, bytes: data.byteLength });
-            execution.signal.throwIfAborted();
-            if (credit !== undefined) await request({ kind: 'task-event', ...identity, credit, data });
+            // One serialization, before yielding. Buffer storage may be pooled, so transfer
+            // only a dedicated ArrayBuffer, never the serializer's potentially shared slab.
+            const encoded = serialize({ channel, payload });
+            if (encoded.byteLength > TASK_EVENT_BYTES) throw Object.assign(new Error('EVENT_TOO_LARGE'), { code: 'EVENT_TOO_LARGE' });
+            const data = Uint8Array.from(encoded);
+            const eventSequence = ++execution.sequence;
+            await request({ kind: 'task-event', ...identity, eventSequence, data }, [data.buffer]);
             execution.signal.throwIfAborted();
         },
     }),

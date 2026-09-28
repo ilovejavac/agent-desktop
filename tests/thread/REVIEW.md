@@ -1,3 +1,29 @@
+# 任务私有流迁移：最终审核（2026-09-27）
+
+当前语义以本节、thread README/TUTORIAL 和 VERIFICATION 的本轮记录为准。下方旧审核完整保留为历史，旧的 activation gate、50条/256KiB 总额度、ACK 释放生产额度、断连无重放及旧句柄失效规则已被替换。
+
+| 需求 | 当前实现与验证 |
+|---|---|
+| 1 参考与基线 | STREAM-MIGRATION 记录 PI-Desktop/dsh 源文件、提交版本、81项旧基线及失败测试。采用有界日志、独立慢订阅者、snapshot-first、业务 accumulator、缓存快照和按 key/帧通知；不采用 uplink 256KiB 作为下行预算 |
+| 2 先失败再修复 | task-runtime 的离线/无ACK/额度红测；client/recovery-errors 的原句柄恢复、监听异常、恢复期间新增监听边界；原生夹具旧订阅/终态假设已改为新契约。具体日志见迁移记录 |
+| 3 类型与身份 | contract/context/ipc/use-job：TaskCursor 绑定 jobId/generation/sequence；task.withSnapshot 与独立 snapshots 回调贯通结果/事件/快照类型；connection/recoveryError 不伪造任务 state。contract-types 及生成契约类型检查 |
+| 4 有界接收 | TaskStream 每 job 最近64条、单条完整编码256KiB，无总字节上限；emit-ack 在后台接收后返回；无订阅及无ACK150条、跨job独立、64条重放、超限与累计超256KiB测试。每订阅最多64条未确认，第65条隔离并发 CLIENT_TOO_SLOW |
+| 5 编码与内存 | events 一次 v8 编码、转移专属 ArrayBuffer；Utility 保有编码，每次投递独立解码。encoding 单测及 Electron 双Renderer 256KiB重放证明原始/首接收者修改不破坏留存；256KiB+1明确拒绝。16MiB只是窗口编码量，非RSS上界；不承诺无限并发payload |
+| 6 一致快照 | context capture 固定值与水位，控制消息到拥有任务的 Worker，不占业务队列；Utility 先prepare再读快照、验证实际cut、按序接续。snapshot-controls 验证满池和并发emit；Electron Renderer重建超过64条走快照，无provider及读取期间再次淘汰明确失败 |
+| 7 自动恢复 | DirectClient 保留原 result/监听/已应用cursor，重连仅watch/resume，有限连接/控制超时，旧port/token/operation隔离；既有监听重放、新监听独立live fence。同步成功后才ACK，抛错/返回Promise均显式失败；原生断口重连、慢订阅恢复、SIGKILL代次丢失；不重发call/abort |
+| 8 生命周期与真实终态 | utility finish 关闭窗口，Worker finally close provider；task-table沿用5分钟/100条/4MiB，仅缓存正常终态记录。现有大结果/TTL/条数/总字节/取消/失败及离线终态测试保留，真实5MiB在线成功而后续不可缓存明确报错；无最终业务快照缓存 |
+| 9 双任务业务示例 | automation先累计再emit，运行中提供一致快照；session按jobId持有独立数据与订阅、A/B切换和停止。卸载只退UI观察，后台丢失展示错误并允许手动开始；Electron A取消/B完成500、不同内容及视图切换。simulate终态只返回{text,total,elapsedMs}，确定性示例可据此补齐；真实模型缺失内容应由业务service读取 |
+| 10 React通知 | AutomationData块大小64，任务状态/控制/计数/块索引/块内容独立 useSyncExternalStore；按帧合批、终态flush，旧快照不可变，无观察者或RAF未运行也可读最新值。automation-store两项测试及原生Profiler证明A流更新不重渲染B控制区 |
+| 11 文档与实测 | 四份要求文档均更新；最终命令及原生数值见VERIFICATION。历史记录不当作当前源码证据，不把本机macOS覆盖宣称为Windows或签名安装验收 |
+
+验收约束复核：保留 Renderer ↔ Utility ↔ Worker，Main仅既有原生服务/进程/Port交接；普通广播、.main.ts、跨模块校验、取消、线程池及窗口策略由原单测与Electron兼容夹具继续验证。未新增HTTP/WS、Typert/Cordis、共享内存、临时结果引用或框架磁盘缓存。生产刷新拦截代码保持，重建只由夹具控制。用户原有 chat-input、app-layout 改动保留；原未跟踪 TUTORIAL 仅更新相关语义。
+
+恢复只重建当前业务状态，不保证逐条重演已淘汰的通知。进程丢失明确失败，框架不继续执行或自动重跑副作用。慢消费者自动尝试恢复一次，再次落后显式失败，可由业务调用recover重建；持久化、上游过载与手动继续属于service。
+
+---
+
+## 以下为迁移前审核归档（非当前流协议）
+
 # 逐项审核：模块进程与任务框架
 
 本表按需求逐项映射实现和证据。**代码路径存在 ≠ 对应平台已验收；单测通过 ≠ 端到端全覆盖。** 最新命令结果见 `VERIFICATION.md`。最新文件后缀与统一 emit 的验证记录见 VERIFICATION：81项/227断言、TypeScript、开发 Electron、ASAR、正式 .app/dev 冒烟及真实60秒回收通过；先前 79项/223次断言只作历史记录。

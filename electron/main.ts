@@ -54,8 +54,10 @@ function createWindow(): void {
         minWidth: 880,
         minHeight: 600,
         title: "wali-client",
-        // 与 AppLayout 外层的 bg-gray-100 一致，避免启动瞬间闪白/闪黑
-        backgroundColor: "#f3f4f6",
+        titleBarStyle: "hidden",
+        ...(process.platform !== "darwin" ? {
+            titleBarOverlay: { color: "#fafbfb", symbolColor: "#4b4b4b", height: 32 },
+        } : {}),
         show: false,
         webPreferences: {
             preload: preloadEntry,
