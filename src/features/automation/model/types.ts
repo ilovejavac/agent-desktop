@@ -1,6 +1,6 @@
 import type { JobConnectionState, JobState } from '~/electron/thread/contract.ts';
 
-export type { AutomationSnapshot, StreamItem } from '~/service/automation.events.ts';
+export type { StreamItem } from '~/service/automation.events.ts';
 
 /** 页面上两个互不相干的任务槽位；A 的流不会出现在 B 的视图里。 */
 export type AutomationSlot = 'A' | 'B';

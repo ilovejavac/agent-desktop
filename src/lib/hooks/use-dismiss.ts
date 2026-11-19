@@ -2,7 +2,7 @@
 // 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect } from 'react';
 
 /**
  * What the dismissing gesture does to the control it landed on.
@@ -13,15 +13,15 @@ import { type RefObject, useEffect } from "react";
  * be costly to trigger by accident — the dismissal then swallows the
  * activation too, so the gesture only closes.
  */
-export type DismissBehavior = "pass-through" | "consume";
+export type DismissBehavior = 'pass-through' | 'consume';
 
 export interface DismissOptions {
-  /** Default `"pass-through"`. */
-  behavior?: DismissBehavior;
-  /** Dismiss on Escape as well. Default true. */
-  escape?: boolean;
-  /** Return true for an outside target that should *not* dismiss. Must be stable. */
-  ignore?: (target: Element) => boolean;
+    /** Default `"pass-through"`. */
+    behavior?: DismissBehavior;
+    /** Dismiss on Escape as well. Default true. */
+    escape?: boolean;
+    /** Return true for an outside target that should *not* dismiss. Must be stable. */
+    ignore?: (target: Element) => boolean;
 }
 
 /**
@@ -32,14 +32,11 @@ export interface DismissOptions {
  */
 const openScopes = new Set<(target: Element) => boolean>();
 
-function claimedByAnotherScope(
-  self: (target: Element) => boolean,
-  target: Element,
-) {
-  for (const scope of openScopes) {
-    if (scope !== self && scope(target)) return true;
-  }
-  return false;
+function claimedByAnotherScope(self: (target: Element) => boolean, target: Element) {
+    for (const scope of openScopes) {
+        if (scope !== self && scope(target)) return true;
+    }
+    return false;
 }
 
 // preventDefault on pointerdown does not suppress the click that follows, so
@@ -52,24 +49,24 @@ function claimedByAnotherScope(
 // otherwise leave it armed, and the click Enter synthesizes on some focused
 // control is not the one this dismissal was owed.
 function consumeActivation(source: Event) {
-  const swallow = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    release();
-  };
-  const restart = (event: Event) => {
-    if (event !== source) release();
-  };
-  const release = () => {
-    window.removeEventListener("click", swallow, true);
-    window.removeEventListener("pointerdown", restart, true);
-    window.removeEventListener("pointercancel", restart, true);
-    window.removeEventListener("keydown", release, true);
-  };
-  window.addEventListener("click", swallow, true);
-  window.addEventListener("pointerdown", restart, true);
-  window.addEventListener("pointercancel", restart, true);
-  window.addEventListener("keydown", release, true);
+    const swallow = (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        release();
+    };
+    const restart = (event: Event) => {
+        if (event !== source) release();
+    };
+    const release = () => {
+        window.removeEventListener('click', swallow, true);
+        window.removeEventListener('pointerdown', restart, true);
+        window.removeEventListener('pointercancel', restart, true);
+        window.removeEventListener('keydown', release, true);
+    };
+    window.addEventListener('click', swallow, true);
+    window.addEventListener('pointerdown', restart, true);
+    window.addEventListener('pointercancel', restart, true);
+    window.addEventListener('keydown', release, true);
 }
 
 /**
@@ -83,40 +80,35 @@ function consumeActivation(source: Event) {
  * useCallback) so the listeners aren't re-bound every render while open.
  */
 export function useDismiss(
-  open: boolean,
-  onDismiss: () => void,
-  ref: RefObject<HTMLElement | SVGElement | null> | null,
-  {
-    behavior = "pass-through",
-    escape: dismissOnEscape = true,
-    ignore,
-  }: DismissOptions = {},
+    open: boolean,
+    onDismiss: () => void,
+    ref: RefObject<HTMLElement | SVGElement | null> | null,
+    { behavior = 'pass-through', escape: dismissOnEscape = true, ignore }: DismissOptions = {},
 ) {
-  useEffect(() => {
-    if (!open) return;
-    const inside = (target: Element) =>
-      Boolean(ref?.current?.contains(target)) || Boolean(ignore?.(target));
-    const onKey = (event: KeyboardEvent) => {
-      if (dismissOnEscape && event.key === "Escape") onDismiss();
-    };
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target || inside(target)) return;
-      // Outside this overlay, but inside one that is also open: the gesture is
-      // that overlay's to answer, and swallowing its click from behind would
-      // cost the user the control they actually aimed at.
-      if (behavior === "consume" && !claimedByAnotherScope(inside, target)) {
-        consumeActivation(event);
-      }
-      onDismiss();
-    };
-    openScopes.add(inside);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer, true);
-    return () => {
-      openScopes.delete(inside);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer, true);
-    };
-  }, [open, onDismiss, ref, behavior, dismissOnEscape, ignore]);
+    useEffect(() => {
+        if (!open) return;
+        const inside = (target: Element) => Boolean(ref?.current?.contains(target)) || Boolean(ignore?.(target));
+        const onKey = (event: KeyboardEvent) => {
+            if (dismissOnEscape && event.key === 'Escape') onDismiss();
+        };
+        const onPointer = (event: PointerEvent) => {
+            const target = event.target as Element | null;
+            if (!target || inside(target)) return;
+            // Outside this overlay, but inside one that is also open: the gesture is
+            // that overlay's to answer, and swallowing its click from behind would
+            // cost the user the control they actually aimed at.
+            if (behavior === 'consume' && !claimedByAnotherScope(inside, target)) {
+                consumeActivation(event);
+            }
+            onDismiss();
+        };
+        openScopes.add(inside);
+        window.addEventListener('keydown', onKey);
+        window.addEventListener('pointerdown', onPointer, true);
+        return () => {
+            openScopes.delete(inside);
+            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('pointerdown', onPointer, true);
+        };
+    }, [open, onDismiss, ref, behavior, dismissOnEscape, ignore]);
 }

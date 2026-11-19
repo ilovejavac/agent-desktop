@@ -5,32 +5,28 @@
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
 import {
-  ActionSwapButton,
-  ActionSwapIcon,
-  ActionSwapText,
-  type ActionSwapButtonProps,
-  type ActionSwapIconProps,
-  type ActionSwapTextProps,
-} from "@/shared/ui/motion/action-swap.tsx";
+    ActionSwapButton,
+    type ActionSwapButtonProps,
+    ActionSwapIcon,
+    type ActionSwapIconProps,
+    ActionSwapText,
+    type ActionSwapTextProps
+} from '@/shared/ui/motion/action-swap.tsx';
 
-export type {
-  ActionSwapButtonSize,
-  ActionSwapButtonVariant,
-  ActionSwapItem,
-} from "@/shared/ui/motion/action-swap.tsx";
+export type { ActionSwapButtonSize, ActionSwapButtonVariant, ActionSwapItem } from '@/shared/ui/motion/action-swap.tsx';
 
-export type ActionSwapBlurButtonProps = Omit<ActionSwapButtonProps, "animation">;
-export type ActionSwapBlurTextProps = Omit<ActionSwapTextProps, "animation">;
-export type ActionSwapBlurIconProps = Omit<ActionSwapIconProps, "animation">;
+export type ActionSwapBlurButtonProps = Omit<ActionSwapButtonProps, 'animation'>;
+export type ActionSwapBlurTextProps = Omit<ActionSwapTextProps, 'animation'>;
+export type ActionSwapBlurIconProps = Omit<ActionSwapIconProps, 'animation'>;
 
 export function ActionSwapBlurButton(props: ActionSwapBlurButtonProps) {
-  return <ActionSwapButton {...props} animation="blur" />;
+    return <ActionSwapButton {...props} animation="blur" />;
 }
 
 export function ActionSwapBlurText(props: ActionSwapBlurTextProps) {
-  return <ActionSwapText {...props} animation="blur" />;
+    return <ActionSwapText {...props} animation="blur" />;
 }
 
 export function ActionSwapBlurIcon(props: ActionSwapBlurIconProps) {
-  return <ActionSwapIcon {...props} animation="blur" />;
+    return <ActionSwapIcon {...props} animation="blur" />;
 }

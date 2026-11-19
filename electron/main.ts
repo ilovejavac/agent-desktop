@@ -1,11 +1,13 @@
-import path from "node:path";
-import { BrowserWindow, Menu, Tray, app, nativeImage } from "electron";
+import path from 'node:path';
+import { app, BrowserWindow, Menu, nativeImage, Tray } from 'electron';
 import { closeAction } from './window-lifecycle.ts';
 import { isReloadNavigation, isReloadShortcut } from './reload-policy.ts';
 
+import { closeDatabase } from './database-client.ts';
+import { configureJsonStorePath } from './json-store-runtime.ts';
 import { ThreadHost } from './thread/host.ts';
-import { registerIpcModules } from "./ipc/register.ts";
-import { devServerUrl, isDev, openExternal } from "./runtime.ts";
+import { registerIpcModules } from './ipc/register.ts';
+import { devServerUrl, isDev, openExternal } from './runtime.ts';
 
 /**
  * Electron 主进程。
@@ -23,13 +25,13 @@ import { devServerUrl, isDev, openExternal } from "./runtime.ts";
 // 否则「先开着开发窗口、再开打包版本」时后启动的那个会直接退出（SingletonLock 冲突），
 // 而且渲染层 localStorage 里的调试配置（如 apiBaseUrl 覆盖）会互相污染。
 if (isDev) {
-    app.setPath("userData", path.join(app.getPath("appData"), "wali-client-dev"));
+    app.setPath('userData', path.join(app.getPath('appData'), 'wali-client-dev'));
 }
 
 /** 打包后 dist/ 与 dist-electron/ 都在应用根目录（asar 内），dev 下就是项目根目录 */
 const appRoot = app.getAppPath();
-const preloadEntry = path.join(appRoot, "dist-electron/preload.cjs");
-const rendererEntry = path.join(appRoot, "dist/index.html");
+const preloadEntry = path.join(appRoot, 'dist-electron/preload.cjs');
+const rendererEntry = path.join(appRoot, 'dist/index.html');
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -40,7 +42,7 @@ let drained = false;
 /** dev 下的 vite dev server、以及本地的 file:// 属于「应用内部」，其余都当外链处理 */
 function isInternalUrl(rawUrl: string): boolean {
     try {
-        if (new URL(rawUrl).protocol === "file:") return true;
+        if (new URL(rawUrl).protocol === 'file:') return true;
     } catch {
         return false;
     }
@@ -53,11 +55,13 @@ function createWindow(): void {
         height: 832,
         minWidth: 880,
         minHeight: 600,
-        title: "wali-client",
-        titleBarStyle: "hidden",
-        ...(process.platform !== "darwin" ? {
-            titleBarOverlay: { color: "#fafbfb", symbolColor: "#4b4b4b", height: 32 },
-        } : {}),
+        title: 'wali-client',
+        titleBarStyle: 'hidden',
+        ...(process.platform !== 'darwin'
+            ? {
+                  titleBarOverlay: { color: '#fafbfb', symbolColor: '#4b4b4b', height: 32 },
+              }
+            : {}),
         show: false,
         webPreferences: {
             preload: preloadEntry,
@@ -73,19 +77,24 @@ function createWindow(): void {
         if (isReloadShortcut(input)) event.preventDefault();
     });
 
-    window.once("ready-to-show", () => { if (!exiting) window.show(); });
-    window.on('close', event => {
-        if (closeAction(process.platform, exiting) === 'hide') { event.preventDefault(); window.hide(); }
+    window.once('ready-to-show', () => {
+        if (!exiting) window.show();
+    });
+    window.on('close', (event) => {
+        if (closeAction(process.platform, exiting) === 'hide') {
+            event.preventDefault();
+            window.hide();
+        }
     });
 
     // 渲染层里的 <a target="_blank"> / window.open 一律转给系统浏览器，不在应用内开新窗口
     window.webContents.setWindowOpenHandler(({ url }) => {
         void openExternal(url);
-        return { action: "deny" };
+        return { action: 'deny' };
     });
 
     // Block reloads of the current document, not navigation to another internal URL.
-    window.webContents.on('will-frame-navigate', event => {
+    window.webContents.on('will-frame-navigate', (event) => {
         if (event.isMainFrame && isReloadNavigation(event.url, window.webContents.getURL())) event.preventDefault();
     });
     window.webContents.on('will-navigate', (event, url) => {
@@ -102,7 +111,7 @@ function createWindow(): void {
     if (isDev) void window.loadURL(devServerUrl);
     else void window.loadFile(rendererEntry);
 
-    window.on("closed", () => {
+    window.on('closed', () => {
         if (mainWindow === window) mainWindow = null;
     });
 }
@@ -118,10 +127,12 @@ function createTray(): void {
     const icon = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
     tray = new Tray(icon);
     tray.setToolTip('wali-client');
-    tray.setContextMenu(Menu.buildFromTemplate([
-        { label: '打开主窗口', click: showWindow },
-        { label: '退出', click: () => app.quit() },
-    ]));
+    tray.setContextMenu(
+        Menu.buildFromTemplate([
+            { label: '打开主窗口', click: showWindow },
+            { label: '退出', click: () => app.quit() },
+        ]),
+    );
     tray.on('double-click', showWindow);
 }
 
@@ -131,33 +142,48 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
     app.quit();
 } else {
-    app.on("second-instance", () => {
+    app.on('second-instance', () => {
         showWindow();
     });
 
     void app.whenReady().then(() => {
         // Never expose Electron's default Reload/Force Reload menu roles. Keep Cmd+Q.
-        Menu.setApplicationMenu(process.platform === 'darwin'
-            ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
-            : null);
+        Menu.setApplicationMenu(
+            process.platform === 'darwin'
+                ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+                : null,
+        );
+        // main service 与 utility/worker 必须解析到同一个数据库文件。
+        process.env.WALI_DATABASE_PATH = path.join(app.getPath('userData'), 'wali.sqlite3');
+        // JSON store 与 SQLite 分开存，避免简单数据也进关系表。
+        configureJsonStorePath();
         registerIpcModules();
         createWindow();
         createTray();
         // Fork all independent modules without waiting for any ready before showing the renderer.
         threadHost.start();
 
-        app.on("activate", () => {
+        app.on('activate', () => {
             // macOS: 点 Dock 图标时如果没有窗口就重建
             if (!exiting) showWindow();
         });
     });
 
-    app.on('before-quit', event => {
+    app.on('before-quit', (event) => {
         if (drained) return;
         event.preventDefault();
         if (exiting) return;
         exiting = true;
-        void threadHost.shutdown().finally(() => { drained = true; app.quit(); });
+        void threadHost.shutdown().finally(() => {
+            try {
+                closeDatabase();
+            } finally {
+                drained = true;
+                app.quit();
+            }
+        });
     });
-    app.on('window-all-closed', () => { if (process.platform === 'linux') app.quit(); });
+    app.on('window-all-closed', () => {
+        if (process.platform === 'linux') app.quit();
+    });
 }

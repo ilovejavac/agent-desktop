@@ -2,23 +2,23 @@
 // 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
-import { useMemo, useRef } from "react";
+import { useMemo, useRef } from 'react';
 
 /** What a pointerdown recorded, read back by the click that ends its gesture. */
 export interface TapRecord<S> {
-  /** Which input started the gesture. */
-  pointerType: string;
-  /** What the surface was showing when it started. */
-  state: S;
+    /** Which input started the gesture. */
+    pointerType: string;
+    /** What the surface was showing when it started. */
+    state: S;
 }
 
 export interface TapGesture<S> {
-  /** Record the gesture a pointerdown starts, with the state it starts in. */
-  start: (event: { pointerType: string }, state: S) => void;
-  /** Read the record and clear it. `null` when no pointer is behind this click. */
-  take: () => TapRecord<S> | null;
-  /** Drop the record: this gesture will never spend it on a click. */
-  drop: () => void;
+    /** Record the gesture a pointerdown starts, with the state it starts in. */
+    start: (event: { pointerType: string }, state: S) => void;
+    /** Read the record and clear it. `null` when no pointer is behind this click. */
+    take: () => TapRecord<S> | null;
+    /** Drop the record: this gesture will never spend it on a click. */
+    drop: () => void;
 }
 
 /**
@@ -47,22 +47,22 @@ export interface TapGesture<S> {
  * on `onKeyDown`.
  */
 export function useTapGesture<S>(): TapGesture<S> {
-  const record = useRef<TapRecord<S> | null>(null);
+    const record = useRef<TapRecord<S> | null>(null);
 
-  return useMemo(
-    () => ({
-      start: (event, state) => {
-        record.current = { pointerType: event.pointerType, state };
-      },
-      take: () => {
-        const spent = record.current;
-        record.current = null;
-        return spent;
-      },
-      drop: () => {
-        record.current = null;
-      },
-    }),
-    [],
-  );
+    return useMemo(
+        () => ({
+            start: (event, state) => {
+                record.current = { pointerType: event.pointerType, state };
+            },
+            take: () => {
+                const spent = record.current;
+                record.current = null;
+                return spent;
+            },
+            drop: () => {
+                record.current = null;
+            },
+        }),
+        [],
+    );
 }

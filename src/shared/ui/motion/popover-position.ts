@@ -2,87 +2,79 @@
 // 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
-import {
-  type MutableRefObject,
-  useCallback,
-  useLayoutEffect,
-  useState,
-} from "react";
+import { type MutableRefObject, useCallback, useLayoutEffect, useState } from 'react';
 
 export type PortalLayout = {
-  trigger: {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  };
-  content: {
-    width: number;
-    height: number;
-  };
+    trigger: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+    };
+    content: {
+        width: number;
+        height: number;
+    };
 };
 
 function sameLayout(a: PortalLayout | null, b: PortalLayout) {
-  return (
-    a?.trigger.left === b.trigger.left &&
-    a.trigger.top === b.trigger.top &&
-    a.trigger.width === b.trigger.width &&
-    a.trigger.height === b.trigger.height &&
-    a.content.width === b.content.width &&
-    a.content.height === b.content.height
-  );
+    return (
+        a?.trigger.left === b.trigger.left &&
+        a.trigger.top === b.trigger.top &&
+        a.trigger.width === b.trigger.width &&
+        a.trigger.height === b.trigger.height &&
+        a.content.width === b.content.width &&
+        a.content.height === b.content.height
+    );
 }
 
 /** Measures a trigger and portalled panel in viewport coordinates. */
-export function usePopoverPortalPosition<
-  TriggerElement extends HTMLElement,
-  ContentElement extends HTMLElement,
->(
-  triggerRef: MutableRefObject<TriggerElement | null>,
-  contentRef: MutableRefObject<ContentElement | null>,
-  active: boolean,
+export function usePopoverPortalPosition<TriggerElement extends HTMLElement, ContentElement extends HTMLElement>(
+    triggerRef: MutableRefObject<TriggerElement | null>,
+    contentRef: MutableRefObject<ContentElement | null>,
+    active: boolean,
 ) {
-  const [layout, setLayout] = useState<PortalLayout | null>(null);
+    const [layout, setLayout] = useState<PortalLayout | null>(null);
 
-  const update = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = contentRef.current;
-    if (!trigger || !content) return;
+    const update = useCallback(() => {
+        const trigger = triggerRef.current;
+        const content = contentRef.current;
+        if (!trigger || !content) return;
 
-    const rect = trigger.getBoundingClientRect();
-    const next: PortalLayout = {
-      trigger: {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-      },
-      content: {
-        width: content.offsetWidth,
-        height: content.offsetHeight,
-      },
-    };
-    setLayout((current) => (sameLayout(current, next) ? current : next));
-  }, [contentRef, triggerRef]);
+        const rect = trigger.getBoundingClientRect();
+        const next: PortalLayout = {
+            trigger: {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+            },
+            content: {
+                width: content.offsetWidth,
+                height: content.offsetHeight,
+            },
+        };
+        setLayout((current) => (sameLayout(current, next) ? current : next));
+    }, [contentRef, triggerRef]);
 
-  useLayoutEffect(() => {
-    update();
-    if (!active) return;
+    useLayoutEffect(() => {
+        update();
+        if (!active) return;
 
-    const trigger = triggerRef.current;
-    const content = contentRef.current;
-    const observer = new ResizeObserver(update);
-    if (trigger) observer.observe(trigger);
-    if (content) observer.observe(content);
+        const trigger = triggerRef.current;
+        const content = contentRef.current;
+        const observer = new ResizeObserver(update);
+        if (trigger) observer.observe(trigger);
+        if (content) observer.observe(content);
 
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-    };
-  }, [active, contentRef, triggerRef, update]);
+        window.addEventListener('scroll', update, true);
+        window.addEventListener('resize', update);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('scroll', update, true);
+            window.removeEventListener('resize', update);
+        };
+    }, [active, contentRef, triggerRef, update]);
 
-  return layout;
+    return layout;
 }

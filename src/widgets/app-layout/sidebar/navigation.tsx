@@ -1,21 +1,21 @@
-import { NavLink } from "react-router-dom";
-import {cn} from "@/shared/lib/cn";
-import type {NavItem} from "../types.ts";
-import {SharedLayoutBg} from "@/shared/ui/motion/shared-layout-bg.tsx";
+import { NavLink } from 'react-router-dom';
+import { cn } from '@/shared/lib/cn';
+import type { NavItem } from '../types.ts';
+import { SharedLayoutBg } from '@/shared/ui/motion/shared-layout-bg.tsx';
 
 /** 这一行「划过去高亮」画在哪一层。 */
-export type NavHoverSurface = "self" | "list";
+export type NavHoverSurface = 'self' | 'list';
 
 export function NavigateBar({
-                                to,
-                                icon,
-                                label,
-                                variant = "primary",
-                                end,
-                                hoverSurface = "self",
-                            }: NavItem & {
+    to,
+    icon,
+    label,
+    variant = 'primary',
+    end,
+    hoverSurface = 'self',
+}: NavItem & {
     /** primary：左栏主导航；sub：分区二级导航（更紧凑、精确匹配） */
-    variant?: "primary" | "sub";
+    variant?: 'primary' | 'sub';
     /** 不传时按 variant 推断，需要时可以显式覆盖 */
     end?: boolean;
     /**
@@ -25,26 +25,25 @@ export function NavigateBar({
      */
     hoverSurface?: NavHoverSurface;
 }) {
-    const isSub = variant === "sub";
+    const isSub = variant === 'sub';
 
     // 不传 end 时按 variant 推断：二级导航与首页都要精确匹配
-    const isEnd = end ?? (isSub || to === "/");
+    const isEnd = end ?? (isSub || to === '/');
 
     return (
         <NavLink
             to={to}
-            className={({isActive}) =>
+            className={({ isActive }) =>
                 cn(
-                    "flex items-center gap-2 rounded-lg transition-colors",
-                    isSub ? "px-3 py-1.5 text-sm" : "px-3 py-2",
+                    'flex items-center gap-2 rounded-lg transition-colors',
+                    isSub ? 'px-3 py-1.5 text-sm' : 'px-3 py-2',
                     isActive
-                        ? "bg-[var(--nav-highlight)] font-500"
-                        : ["opacity-70", hoverSurface === "self" && "hover:bg-black/5"],
+                        ? 'bg-[var(--nav-highlight)] font-500'
+                        : ['opacity-70', hoverSurface === 'self' && 'hover:bg-[var(--nav-highlight)]'],
                 )
             }
-            end={isEnd}
-        >
-            <span className={`${icon} text-lg shrink-0`}/>
+            end={isEnd}>
+            <span className={`${icon} text-lg shrink-0`} />
             {label}
         </NavLink>
     );
@@ -70,25 +69,16 @@ export function NavigateBar({
  * 行距（gap-*）由调用方通过 className 传，别在这里设默认值：cn() 不去重冲突类，
  * 默认 gap 和传入 gap 会同时留在 class 上。
  */
-export function NavList({
-                            items,
-                            variant = "primary",
-                            className,
-                        }: {
-    items: NavItem[];
-    variant?: "primary" | "sub";
-    className?: string;
-}) {
+export function NavList({ items, variant = 'primary', className }: { items: NavItem[]; variant?: 'primary' | 'sub'; className?: string }) {
     return (
         <SharedLayoutBg
             as="ul"
             inset={0}
             pillClassName="rounded-lg bg-[var(--nav-highlight)]"
-            className={cn("m-0 list-none p-0", className)}
-        >
+            className={cn('m-0 list-none p-0', className)}>
             {items.map((item) => (
                 <li key={item.to}>
-                    <NavigateBar {...item} variant={variant} hoverSurface="list"/>
+                    <NavigateBar {...item} variant={variant} hoverSurface="list" />
                 </li>
             ))}
         </SharedLayoutBg>

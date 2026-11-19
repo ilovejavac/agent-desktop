@@ -1,7 +1,8 @@
 import type { IpcEvents, IpcModules } from '~/service.generated.ts';
-import { threadGroups, directGroups } from '~/service.generated.ts';
+import { directGroups, threadGroups } from '~/service.generated.ts';
 import { DirectClient } from './direct-client.ts';
 import type { JobId, RemoteJob, RemoteMethod } from '~/electron/thread/contract.ts';
+
 export type { RemoteJob, TaskCursor, JobConnectionState } from '~/electron/thread/contract.ts';
 
 const clients = new Map<string, DirectClient>();
@@ -55,8 +56,9 @@ if (typeof window !== 'undefined' && window.waliIpc) {
  */
 
 /** 普通结果 Promise；task 方法注入 signal 并返回远程句柄。 */
-type Method<M extends keyof IpcModules, K extends keyof IpcModules[M]> =
-    M extends keyof IpcEvents ? RemoteMethod<IpcModules[M][K], IpcEvents[M]> : RemoteMethod<IpcModules[M][K]>;
+type Method<M extends keyof IpcModules, K extends keyof IpcModules[M]> = M extends keyof IpcEvents
+    ? RemoteMethod<IpcModules[M][K], IpcEvents[M]>
+    : RemoteMethod<IpcModules[M][K]>;
 
 /** `desktop.<分组>.<方法>(...业务参数)` */
 export type DesktopClient = {
@@ -78,8 +80,11 @@ export function recoverJob(id: string): Promise<RemoteJob>;
 export function recoverJob(id: string): Promise<RemoteJob> {
     const parts = id.split('/');
     let group: string;
-    try { group = decodeURIComponent(parts[1]); }
-    catch { return Promise.reject(Object.assign(new Error('INVALID_JOB_ID'), { code: 'INVALID_JOB_ID' })); }
+    try {
+        group = decodeURIComponent(parts[1]);
+    } catch {
+        return Promise.reject(Object.assign(new Error('INVALID_JOB_ID'), { code: 'INVALID_JOB_ID' }));
+    }
     if (parts.length !== 4 || parts[0] !== 'wali-job' || !threadGroups.includes(group))
         return Promise.reject(Object.assign(new Error('INVALID_JOB_ID'), { code: 'INVALID_JOB_ID' }));
     if (typeof window === 'undefined' || !window.waliIpc)
@@ -87,8 +92,18 @@ export function recoverJob(id: string): Promise<RemoteJob> {
     return client(group).watch(id);
 }
 
+/** Observe utility-process connectivity without polling or forwarding every message through main. */
+export function observeThreadConnection(group: keyof IpcModules, listener: (connected: boolean) => void): () => void {
+    if (typeof window === 'undefined' || !window.waliIpc) return () => {};
+    return client(group).observeConnection(listener);
+}
+
+export function isThreadConnected(group: keyof IpcModules): boolean {
+    return clients.get(group)?.connected ?? false;
+}
+
 /** 是否跑在 Electron 壳里（浏览器里 `bun run dev` 是 false，preload 还没执行） */
-export const isDesktop = typeof window !== "undefined" && window.waliIpc !== undefined;
+export const isDesktop = typeof window !== 'undefined' && window.waliIpc !== undefined;
 
 /** 当前平台，浏览器里是 undefined */
 export const platform = window.waliIpc?.platform;
@@ -96,14 +111,13 @@ export const platform = window.waliIpc?.platform;
 export const desktop: DesktopClient = new Proxy({} as DesktopClient, {
     get: (_target, moduleName: string) =>
         new Proxy({} as Record<string, unknown>, {
-            get: (_methods, methodName: string) =>
+            get:
+                (_methods, methodName: string) =>
                 (...args: unknown[]): Promise<unknown> => {
                     const bridge = window.waliIpc;
                     if (!bridge) {
                         return Promise.reject(
-                            new Error(
-                                `[ipc] 不在 Electron 壳里，${moduleName}.${methodName}() 无法调用（请用 bun run dev:electron 启动）`,
-                            ),
+                            new Error(`[ipc] 不在 Electron 壳里，${moduleName}.${methodName}() 无法调用（请用 bun run dev:electron 启动）`),
                         );
                     }
                     if (threadGroups.includes(moduleName)) return client(moduleName).call(moduleName, methodName, args);
@@ -147,7 +161,7 @@ function subscribeChannel(channel: string, listener: IpcListener): () => void {
     }
 
     // Registration identity is not callback identity: two consumers may share a function.
-    const wrapped: IpcListener = payload => listener(payload);
+    const wrapped: IpcListener = (payload) => listener(payload);
     entry.listeners.add(wrapped);
 
     return () => {
@@ -164,7 +178,9 @@ function subscribeChannel(channel: string, listener: IpcListener): () => void {
 export const events: EventSubscriber<IpcEvents> = new Proxy({} as EventSubscriber<IpcEvents>, {
     get: (_target, group: string) =>
         new Proxy({} as Record<string, unknown>, {
-            get: (_group, event: string) =>
-                (listener: IpcListener): (() => void) => subscribeChannel(`${group}:${event}:events`, listener),
+            get:
+                (_group, event: string) =>
+                (listener: IpcListener): (() => void) =>
+                    subscribeChannel(`${group}:${event}:events`, listener),
         }),
 });

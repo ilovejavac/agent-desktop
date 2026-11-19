@@ -1,8 +1,8 @@
-import process from "node:process";
-import { app } from "electron";
+import process from 'node:process';
+import { app } from 'electron';
 
-import { isDev } from "~/electron/runtime.ts";
-import type { AppInfo } from "~/electron/types.ts";
+import { isDev } from '~/electron/runtime.ts';
+import type { AppInfo } from '~/electron/types.ts';
 
 /**
  * 应用信息。
@@ -13,7 +13,7 @@ import type { AppInfo } from "~/electron/types.ts";
  * 顶层代码在主进程启动时就会跑，重活放进函数里。
  */
 export default {
-    ping: (): string => "pong",
+    ping: (): string => 'pong',
 
     info: (): AppInfo => ({
         name: app.getName(),

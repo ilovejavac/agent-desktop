@@ -6,10 +6,15 @@ export class ModuleProcess<T> {
     private stopping = false;
     private mayRestart = false;
     private cancelStart?: () => void;
-    get current(): T | undefined { return this.ready && !this.stopping ? this.child : undefined; }
-    constructor(private fork: (ready: () => void, exit: () => void) => T,
-        private lost: () => void, private terminate: (child: T) => void,
-        private timeoutMs = 10_000) {}
+    get current(): T | undefined {
+        return this.ready && !this.stopping ? this.child : undefined;
+    }
+    constructor(
+        private fork: (ready: () => void, exit: () => void) => T,
+        private lost: () => void,
+        private terminate: (child: T) => void,
+        private timeoutMs = 10_000,
+    ) {}
 
     start(recovery = false): Promise<T> {
         if (this.stopping) return Promise.reject(new Error('SHUTDOWN'));
@@ -33,26 +38,29 @@ export class ModuleProcess<T> {
             reject(new Error('SHUTDOWN'));
         };
         try {
-            child = this.fork(() => {
-                if (this.child !== child || this.stopping) return;
-                clearTimeout(timer);
-                this.ready = true;
-                this.pending = undefined;
-                this.cancelStart = undefined;
-                resolve(child);
-            }, () => {
-                if (this.child !== child) return;
-                clearTimeout(timer);
-                const restart = this.ready && this.mayRestart && !this.stopping;
-                this.mayRestart = false;
-                this.child = undefined;
-                this.ready = false;
-                this.pending = undefined;
-                this.cancelStart = undefined;
-                reject(new Error('MODULE_EXIT'));
-                this.lost();
-                if (restart) void this.start(true).catch(() => {});
-            });
+            child = this.fork(
+                () => {
+                    if (this.child !== child || this.stopping) return;
+                    clearTimeout(timer);
+                    this.ready = true;
+                    this.pending = undefined;
+                    this.cancelStart = undefined;
+                    resolve(child);
+                },
+                () => {
+                    if (this.child !== child) return;
+                    clearTimeout(timer);
+                    const restart = this.ready && this.mayRestart && !this.stopping;
+                    this.mayRestart = false;
+                    this.child = undefined;
+                    this.ready = false;
+                    this.pending = undefined;
+                    this.cancelStart = undefined;
+                    reject(new Error('MODULE_EXIT'));
+                    this.lost();
+                    if (restart) void this.start(true).catch(() => {});
+                },
+            );
             this.child = child;
         } catch (error) {
             clearTimeout(timer);

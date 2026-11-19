@@ -1,6 +1,6 @@
-import { BrowserWindow } from "electron";
+import { BrowserWindow } from 'electron';
 
-import { channelOf } from "./channel.ts";
+import { channelOf } from './channel.ts';
 import type { MainEvents } from '~/service.generated.ts';
 
 /**
@@ -42,8 +42,10 @@ export type IpcEmitter<E> = {
 export const emit: IpcEmitter<MainEvents> = new Proxy({} as IpcEmitter<MainEvents>, {
     get: (_target, group: string) =>
         new Proxy({} as Record<string, unknown>, {
-            get: (_group, event: string) =>
-                (payload: unknown): void => send(channelOf(group, event, "events"), payload),
+            get:
+                (_group, event: string) =>
+                (payload: unknown): void =>
+                    send(channelOf(group, event, 'events'), payload),
         }),
 });
 

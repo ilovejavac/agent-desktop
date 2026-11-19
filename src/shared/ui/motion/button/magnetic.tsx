@@ -3,26 +3,26 @@
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
-import { forwardRef } from "react";
-import { Magnetic } from "@/shared/ui/motion/magnetic.tsx";
-import { Button, type ButtonProps } from "@/shared/ui/motion/button/base.tsx";
+import { forwardRef } from 'react';
+import { Magnetic } from '@/shared/ui/motion/magnetic.tsx';
+import { Button, type ButtonProps } from '@/shared/ui/motion/button/base.tsx';
 
 export interface MagneticButtonProps extends ButtonProps {
-  /** Magnetic pull strength. Default 0.25. */
-  strength?: number;
-  /** Class applied to the magnetic wrapper. */
-  magneticClassName?: string;
+    /** Magnetic pull strength. Default 0.25. */
+    strength?: number;
+    /** Class applied to the magnetic wrapper. */
+    magneticClassName?: string;
 }
 
 export const MagneticButton = forwardRef<HTMLButtonElement, MagneticButtonProps>(function MagneticButton(
-  { strength = 0.25, magneticClassName, children, ...rest },
-  ref,
+    { strength = 0.25, magneticClassName, children, ...rest },
+    ref,
 ) {
-  return (
-    <Magnetic strength={strength} className={magneticClassName}>
-      <Button ref={ref} {...rest}>
-        {children}
-      </Button>
-    </Magnetic>
-  );
+    return (
+        <Magnetic strength={strength} className={magneticClassName}>
+            <Button ref={ref} {...rest}>
+                {children}
+            </Button>
+        </Magnetic>
+    );
 });

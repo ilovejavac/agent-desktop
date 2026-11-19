@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isReloadShortcut, isReloadNavigation } from '../../electron/reload-policy.ts';
+import { isReloadNavigation, isReloadShortcut } from '../../electron/reload-policy.ts';
 
 test('a reload is the current full URL; initial loading and other internal navigation remain allowed', () => {
     expect(isReloadNavigation('file:///app/index.html', '')).toBe(false);
@@ -15,10 +15,12 @@ test('Electron blocks every refresh shortcut, but not ordinary typing or Cmd+Q',
         { type: 'keyDown', key: 'r', code: 'KeyR', meta: false, control: true, shift: false },
         { type: 'keyDown', key: 'F5', code: 'F5', meta: false, control: false, shift: false },
         { type: 'keyDown', key: 'F5', code: 'F5', meta: false, control: true, shift: true },
-    ]) expect(isReloadShortcut(input)).toBe(true);
+    ])
+        expect(isReloadShortcut(input)).toBe(true);
     for (const input of [
         { type: 'keyDown', key: 'r', code: 'KeyR', meta: false, control: false, shift: false },
         { type: 'keyDown', key: 'q', code: 'KeyQ', meta: true, control: false, shift: false },
         { type: 'keyUp', key: 'r', code: 'KeyR', meta: true, control: false, shift: false },
-    ]) expect(isReloadShortcut(input)).toBe(false);
+    ])
+        expect(isReloadShortcut(input)).toBe(false);
 });

@@ -1,6 +1,4 @@
 import { useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { PageHeader } from '@/widgets/app-layout';
 import {
     AutomationControls,
     AutomationJobResults,
@@ -14,19 +12,17 @@ const button =
 
 /** 页面只管理看谁、是否显示；接收和累计始终属于应用级 session。 */
 export default function AutomationPage() {
-    const { t } = useTranslation();
     const [selected, setSelected] = useState<AutomationSlot>('A');
     const [visible, setVisible] = useState(true);
 
     return (
         <div className="min-h-full bg-background text-foreground">
-            <PageHeader title={t('nav.automation')} />
             <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
                 <header className="space-y-2">
                     <p className="text-xs font-medium tracking-widest text-muted-foreground">AUTOMATION / 普通 TASK + 应用级 STORE</p>
                     <h1 className="text-2xl font-semibold tracking-tight">后台继续，页面随时切换</h1>
                     <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-                        启动两个独立任务， 切换查看或暂时隐藏结果。事件持续写入 Renderer 的应用级 store，页面只负责展示。
+                        启动两个独立任务，切换查看或暂时隐藏结果。事件持续写入 Renderer 的应用级 store，页面只负责展示。
                     </p>
                 </header>
 
@@ -73,12 +69,9 @@ export default function AutomationPage() {
                         {visible ? (
                             <SelectedJob slot={selected} />
                         ) : (
-                            <div className="m-auto max-w-md space-y-3 text-center">
-                                <p className="font-medium">结果组件已卸载，任务继续运行</p>
-                                <p className="text-sm leading-6 text-muted-foreground">
-                                    等几秒再显示结果，查看期间累计的内容。这里保留的是应用级 store，重新显示时直接读取这份本地数据。
-                                </p>
-                            </div>
+                            <p className="m-auto max-w-md text-center text-sm leading-6 text-muted-foreground">
+                                结果组件已卸载，任务继续运行：重新显示时直接读取应用级 store 里累计的内容。
+                            </p>
                         )}
                     </div>
                 </section>
@@ -87,17 +80,13 @@ export default function AutomationPage() {
     );
 }
 
+/** 只渲染选中槽位的结果；槽位没有任务时给一句空态。 */
 function SelectedJob({ slot }: { slot: AutomationSlot }) {
     const view = useAutomationSlot(slot);
-    if (!view.id)
-        return (
-            <div className="m-auto space-y-2 text-center">
-                <p className="text-sm font-medium">任务 {slot} 还没有内容</p>
-                <p className="text-xs text-muted-foreground">点击上方“开始 {slot}”，观察每条事件如何进入累计列表。</p>
-            </div>
-        );
+    if (!view.id) return <p className="m-auto text-sm text-muted-foreground">任务 {slot} 还没有内容，先从上方开始它。</p>;
     return (
         <>
+            {/* key 换了就重新挂载：切槽位时不复用上一个任务的状态行和列表。 */}
             <AutomationJobStatus key={`status-${view.id}`} id={view.id} />
             <AutomationJobResults key={view.id} id={view.id} />
         </>

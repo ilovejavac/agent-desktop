@@ -1,8 +1,11 @@
 type KeyInput = Pick<Electron.Input, 'type' | 'key' | 'code' | 'meta' | 'control' | 'shift'>;
 export function isReloadNavigation(targetUrl: string, currentUrl: string): boolean {
     if (!currentUrl) return false; // Initial load must always succeed.
-    try { return new URL(targetUrl).href === new URL(currentUrl).href; }
-    catch { return false; }
+    try {
+        return new URL(targetUrl).href === new URL(currentUrl).href;
+    } catch {
+        return false;
+    }
 }
 
 /** Electron only: block reload even if a menu or DevTools shortcut maps to the same key. */

@@ -1,4 +1,4 @@
-import { openExternal } from "~/electron/runtime.ts";
+import { openExternal } from '~/electron/runtime.ts';
 
 /**
  * 用系统浏览器打开链接。

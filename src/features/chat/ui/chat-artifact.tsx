@@ -1,7 +1,3 @@
-
 export function ChatArtifact() {
-    return (
-        <>
-        </>
-    )
+    return <></>;
 }

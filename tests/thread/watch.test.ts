@@ -1,5 +1,5 @@
-import { test, expect } from 'bun:test';
-import { context, type BuildResult, type Plugin } from 'esbuild';
+import { expect, test } from 'bun:test';
+import { type BuildResult, context, type Plugin } from 'esbuild';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,25 +21,45 @@ test('build/watch generates one service registry and tracks add, mode change, ne
     }
     fs.copyFileSync('electron/ipc/channel.ts', path.join(root, 'electron/ipc/channel.ts'));
     fs.writeFileSync(path.join(root, 'main.ts'), `import { modules } from './service.generated.ts?main'; console.log(modules);`);
-    const { ipcModulesPlugin } = await import(pathToFileURL(path.join(root, 'scripts/electron/ipc-plugin.ts')).href) as { ipcModulesPlugin(): Plugin };
+    const { ipcModulesPlugin } = (await import(pathToFileURL(path.join(root, 'scripts/electron/ipc-plugin.ts')).href)) as {
+        ipcModulesPlugin(): Plugin;
+    };
     let notify: (result: BuildResult) => void = () => {};
-    const nextBuild = () => new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('watch did not rebuild')), 5000);
-        notify = result => {
-            clearTimeout(timer);
-            if (result.errors.length) reject(new Error(JSON.stringify(result.errors)));
-            else resolve();
-        };
-    });
+    const nextBuild = () =>
+        new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('watch did not rebuild')), 5000);
+            notify = (result) => {
+                clearTimeout(timer);
+                if (result.errors.length) reject(new Error(JSON.stringify(result.errors)));
+                else resolve();
+            };
+        });
     const ctx = await context({
-        entryPoints: [path.join(root, 'main.ts')], outfile: path.join(root, 'main.cjs'),
-        bundle: true, platform: 'node', format: 'cjs', alias: { '~': root }, logLevel: 'silent',
-        plugins: [ipcModulesPlugin(), { name: 'observe', setup(b) { b.onEnd(result => notify(result)); } }],
+        entryPoints: [path.join(root, 'main.ts')],
+        outfile: path.join(root, 'main.cjs'),
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        alias: { '~': root },
+        logLevel: 'silent',
+        plugins: [
+            ipcModulesPlugin(),
+            {
+                name: 'observe',
+                setup(b) {
+                    b.onEnd((result) => notify(result));
+                },
+            },
+        ],
     });
     const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
     try {
-        let built = nextBuild(); await ctx.watch(); await built;
-        expect(fs.readdirSync(root).filter(name => /^(ipc\..*\.gen|service\.generated)\.ts$/.test(name))).toEqual(['service.generated.ts']);
+        let built = nextBuild();
+        await ctx.watch();
+        await built;
+        expect(fs.readdirSync(root).filter((name) => /^(ipc\..*\.gen|service\.generated)\.ts$/.test(name))).toEqual([
+            'service.generated.ts',
+        ]);
         expect(read('service.generated.ts')).toContain('loaders');
         built = nextBuild();
         fs.writeFileSync(path.join(root, 'service/task.worker.ts'), 'export default { run() { return 1 } };');

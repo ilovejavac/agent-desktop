@@ -9,7 +9,6 @@ import { useAutomationSource } from '../use-automation.ts';
  */
 export function AutomationJobStatus({ id }: { id: string }) {
     const status = useAutomationSource(automationSession.entry(id).status);
-    const lost = status.connection === 'failed';
 
     return (
         <div className="space-y-2 text-xs text-muted-foreground" data-job-status={id}>
@@ -18,11 +17,10 @@ export function AutomationJobStatus({ id }: { id: string }) {
                 {status.dispatchMs === null ? '' : ` · 提交 ${status.dispatchMs}ms`}
                 {status.elapsedMs === null ? '' : ` · 后台 ${status.elapsedMs}ms`}
             </div>
-            <p>普通 task · 事件持续写入本地 store · 切换视图不重新订阅</p>
             {status.error && (
                 <div className="rounded-md border border-destructive/40 p-3 text-destructive">
                     {status.error}
-                    {lost && <span> · 连接或订阅恢复失败；可停止仍在运行的任务后手动重新开始。</span>}
+                    {status.connection === 'failed' && <span> · 连接或订阅恢复失败；可停止仍在运行的任务后手动重新开始。</span>}
                 </div>
             )}
         </div>

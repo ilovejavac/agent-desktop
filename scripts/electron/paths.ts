@@ -1,5 +1,5 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * 构建期用到的路径。
@@ -13,16 +13,16 @@ import { fileURLToPath } from "node:url";
  */
 
 /** 项目根目录（scripts/electron/*.ts → 上两级） */
-export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 /** esbuild 产物目录：主进程 main.cjs + preload.cjs（打包时一并塞进 asar） */
-export const ELECTRON_OUT_DIR = path.join(ROOT, "dist-electron");
+export const ELECTRON_OUT_DIR = path.join(ROOT, 'dist-electron');
 
 /** 渲染层构建产物目录（vite build 的输出） */
-export const RENDERER_OUT_DIR = path.join(ROOT, "dist");
+export const RENDERER_OUT_DIR = path.join(ROOT, 'dist');
 
 /** IPC 服务实现所在目录（自动扫描的目标） */
-export const SERVICE_DIR = path.join(ROOT, "service");
+export const SERVICE_DIR = path.join(ROOT, 'service');
 
 /**
  * IPC 扫描的生成物。
@@ -31,4 +31,4 @@ export const SERVICE_DIR = path.join(ROOT, "service");
  * service/ 是**纯输入目录**，只放你写的东西，不放任何生成物。
  * 同时也避免了扫描目录里出现非输入文件带来的混乱。
  */
-export const SERVICE_GENERATED = path.join(ROOT, "service.generated.ts");
+export const SERVICE_GENERATED = path.join(ROOT, 'service.generated.ts');

@@ -1,7 +1,7 @@
 import { desktop } from '@/shared/lib/ipc.ts';
 import { observeJobState } from '@/shared/lib/direct-client.ts';
 import type { JobState } from '~/electron/thread/contract.ts';
-import { BatchedValue, type DataSource } from './batched-value.ts';
+import { BatchedValue } from './batched-value.ts';
 import { AutomationData } from './data.ts';
 import type { AutomationSlot, AutomationStatus, SlotView } from './types.ts';
 
@@ -23,8 +23,13 @@ function describeError(cause: unknown): string {
     return code ? `${code}: ${cause.message}` : cause.message;
 }
 
+/** 后台产生 N 条、本地只留下 M 条：明确报出来，不用别的方式掩盖漏收。 */
+function describeShortfall(received: number, total: number): string | null {
+    return received === total ? null : `事件接收不完整：后台产生 ${total} 条，本地保留 ${received} 条。`;
+}
+
 /** 一个被跟踪的任务：远程句柄 + 本地累积 + 本地状态。 */
-export interface TrackedJob {
+interface TrackedJob {
     job: AutomationJob;
     /** 这个任务收到的全部内容。 */
     data: AutomationData;
@@ -38,25 +43,26 @@ export interface TrackedJob {
 /** jobId → 累积。模块级：切页不会清空它。 */
 const jobs = new Map<string, TrackedJob>();
 
-/** 槽位视图与它们的订阅源。 */
-const slotViews: Record<AutomationSlot, SlotView> = {
-    A: { id: null, pending: false, error: null },
-    B: { id: null, pending: false, error: null },
-};
-const slotSources: Record<AutomationSlot, BatchedValue<SlotView>> = {
-    A: new BatchedValue(() => slotViews.A),
-    B: new BatchedValue(() => slotViews.B),
-};
-
-function updateSlotView(slot: AutomationSlot, update: Partial<SlotView>): void {
-    slotViews[slot] = { ...slotViews[slot], ...update };
-    slotSources[slot].mark(true);
+/** 一个槽位：当前视图 + 它的订阅源。控制区只订阅这里，不订阅流数据。 */
+function makeSlot() {
+    let view: SlotView = { id: null, pending: false, error: null };
+    const source = new BatchedValue(() => view);
+    return {
+        get view(): SlotView {
+            return view;
+        },
+        set(change: Partial<SlotView>): void {
+            view = { ...view, ...change };
+            source.mark(true); // 提交按钮的可用状态要立刻反映，不等下一帧
+        },
+        source,
+    };
 }
+const slots: Record<AutomationSlot, ReturnType<typeof makeSlot>> = { A: makeSlot(), B: makeSlot() };
 
 /** 状态只有真的变了才通知，避免 worker 反复上报同一状态导致无意义重渲染。 */
 function updateStatus(tracked: TrackedJob, update: Partial<AutomationStatus>): void {
-    const unchanged = Object.entries(update)
-        .every(([key, value]) => tracked.current[key as keyof AutomationStatus] === value);
+    const unchanged = Object.entries(update).every(([key, value]) => tracked.current[key as keyof AutomationStatus] === value);
     if (unchanged) return;
     tracked.current = { ...tracked.current, ...update };
     tracked.status.mark(true);
@@ -78,7 +84,7 @@ function attach(slot: AutomationSlot, job: AutomationJob, dispatchMs: number | n
     };
 
     // 同一个槽位换任务：先把旧任务的订阅退干净，免得两个 job 往同一份视图上灌数据。
-    const previousId = slotViews[slot].id;
+    const previousId = slots[slot].view.id;
     if (previousId && previousId !== job.id) {
         const previous = jobs.get(previousId);
         if (previous) {
@@ -88,44 +94,45 @@ function attach(slot: AutomationSlot, job: AutomationJob, dispatchMs: number | n
     }
 
     jobs.set(job.id, tracked);
-    updateSlotView(slot, { id: job.id, pending: false, error: null });
+    slots[slot].set({ id: job.id, pending: false, error: null });
 
     if (!isTerminal(job.state)) {
         // 增量同步写入模块级 store，接收不依赖组件是否挂载。
-        tracked.unsubscribers.push(job.events.item(item => tracked.data.append(item)));
+        tracked.unsubscribers.push(job.events.item((item) => tracked.data.append(item)));
         // 业务完成信号：只用来补计时，终态由 result 兜底。
-        tracked.unsubscribers.push(job.events.done(event => updateStatus(tracked, { elapsedMs: event.elapsedMs })));
+        tracked.unsubscribers.push(job.events.done((event) => updateStatus(tracked, { elapsedMs: event.elapsedMs })));
         // 状态变更走本地通知，不额外占一个线上订阅名额。
-        tracked.unsubscribers.push(observeJobState(job, () => updateStatus(tracked, {
-            state: job.state,
-            connection: job.connection,
-            error: job.recoveryError ? describeError(job.recoveryError) : null,
-        })));
+        tracked.unsubscribers.push(
+            observeJobState(job, () =>
+                updateStatus(tracked, {
+                    state: job.state,
+                    connection: job.connection,
+                    error: job.recoveryError ? describeError(job.recoveryError) : null,
+                }),
+            ),
+        );
     }
 
-    void job.result.then(
-        value => {
-            // 只记录真实终态；不从结果重新生成条目掩盖漏收。
-            const received = tracked.data.count.getSnapshot();
-            updateStatus(tracked, {
-                state: job.state,
-                connection: job.connection,
-                elapsedMs: value.elapsedMs,
-                error: tracked.current.error ?? (received === value.total
-                    ? null : `事件接收不完整：后台产生 ${value.total} 条，本地保留 ${received} 条。`),
-            });
-        },
-        cause => updateStatus(tracked, {
-            state: job.state,
-            connection: job.connection,
-            error: describeError(cause),
-        }),
-    ).finally(() => {
-        // 终态落地：先把合批里待发的通知立刻吐出来，再退掉所有订阅。
-        tracked.data.flushPendingNotifications();
-        tracked.status.flush();
-        for (const off of tracked.unsubscribers.splice(0)) off();
-    });
+    void job.result
+        .then(
+            (value) => {
+                // 只记录真实终态；不从结果重新生成条目掩盖漏收。
+                const received = tracked.data.count.getSnapshot();
+                updateStatus(tracked, {
+                    state: job.state,
+                    connection: job.connection,
+                    elapsedMs: value.elapsedMs,
+                    error: tracked.current.error ?? describeShortfall(received, value.total),
+                });
+            },
+            (cause) => updateStatus(tracked, { state: job.state, connection: job.connection, error: describeError(cause) }),
+        )
+        .finally(() => {
+            // 终态落地：先把合批里待发的通知立刻吐出来，再退掉所有订阅。
+            tracked.data.flushPendingNotifications();
+            tracked.status.flush();
+            for (const off of tracked.unsubscribers.splice(0)) off();
+        });
 }
 
 /** 页面用到的全部入口；数据累积和订阅都在模块里，页面只读。 */
@@ -138,8 +145,8 @@ export const automationSession = {
     },
 
     /** 槽位视图（当前 jobId / 提交中 / 错误），不含流数据。 */
-    slot(slot: AutomationSlot): DataSource<SlotView> {
-        return slotSources[slot];
+    slot(slot: AutomationSlot): BatchedValue<SlotView> {
+        return slots[slot].source;
     },
 
     /**
@@ -149,19 +156,17 @@ export const automationSession = {
      * 想换任务得先"停止"，或者等它失败后手动重来。
      */
     async start(slot: AutomationSlot, text: string, count: number, intervalMs = 2): Promise<void> {
-        if (slotViews[slot].pending) return;
-        const previousId = slotViews[slot].id;
-        const previous = previousId ? jobs.get(previousId) : undefined;
-        const stillRunning = previous && !isTerminal(previous.job.state) && previous.job.connection !== 'failed';
-        if (stillRunning) return;
+        const current = slots[slot].view;
+        const previous = current.id ? jobs.get(current.id) : undefined;
+        if (current.pending || (previous && !isTerminal(previous.job.state) && previous.job.connection !== 'failed')) return;
 
-        updateSlotView(slot, { pending: true, error: null });
+        slots[slot].set({ pending: true, error: null });
         const submittedAt = performance.now();
         try {
             const job = await desktop.automation.stream(`${slot}: ${text}`, Math.max(1, Math.floor(count)), intervalMs);
             attach(slot, job, Math.round(performance.now() - submittedAt));
         } catch (cause) {
-            updateSlotView(slot, { pending: false, error: describeError(cause) });
+            slots[slot].set({ pending: false, error: describeError(cause) });
         }
     },
 
@@ -175,5 +180,4 @@ export const automationSession = {
             updateStatus(tracked, { error: describeError(cause) });
         }
     },
-
 };

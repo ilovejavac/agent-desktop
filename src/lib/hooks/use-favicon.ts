@@ -3,8 +3,8 @@
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
-import { useCallback, useState } from "react";
-import { getFaviconUrl } from "@/lib/favicon.ts";
+import { useCallback, useState } from 'react';
+import { getFaviconUrl } from '@/lib/favicon.ts';
 
 /**
  * Resolves a site favicon and drops it once it is known to be unusable, so
@@ -16,27 +16,27 @@ import { getFaviconUrl } from "@/lib/favicon.ts";
  * firing at the right moment.
  */
 export function useFavicon(url?: string) {
-  const resolved = url ? getFaviconUrl(url) : null;
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = resolved && resolved !== failedSrc ? resolved : null;
+    const resolved = url ? getFaviconUrl(url) : null;
+    const [failedSrc, setFailedSrc] = useState<string | null>(null);
+    const src = resolved && resolved !== failedSrc ? resolved : null;
 
-  const ref = useCallback(
-    (img: HTMLImageElement | null) => {
-      if (!img || !src) return;
+    const ref = useCallback(
+        (img: HTMLImageElement | null) => {
+            if (!img || !src) return;
 
-      let released = false;
-      img.decode().catch(() => {
-        if (!released) setFailedSrc(src);
-      });
+            let released = false;
+            img.decode().catch(() => {
+                if (!released) setFailedSrc(src);
+            });
 
-      // The node is going away or the source changed; a late rejection then
-      // describes an image we are no longer showing.
-      return () => {
-        released = true;
-      };
-    },
-    [src],
-  );
+            // The node is going away or the source changed; a late rejection then
+            // describes an image we are no longer showing.
+            return () => {
+                released = true;
+            };
+        },
+        [src],
+    );
 
-  return { src, ref };
+    return { src, ref };
 }

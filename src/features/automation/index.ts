@@ -3,9 +3,8 @@
  *
  * 想搞清"页面切走为什么不丢流"，从 `model/session.ts` 顶部的说明开始读。
  */
-export { automationSession, type TrackedJob } from './model/session.ts';
-export { useAutomationSlot, useAutomationSource } from './use-automation.ts';
 export { AutomationControls } from './ui/automation-controls.tsx';
-export { AutomationJobStatus } from './ui/job-status.tsx';
 export { AutomationJobResults } from './ui/job-results.tsx';
-export type { AutomationSlot, AutomationSnapshot, AutomationStatus, SlotView, StreamItem } from './model/types.ts';
+export { AutomationJobStatus } from './ui/job-status.tsx';
+export { useAutomationSlot } from './use-automation.ts';
+export type { AutomationSlot } from './model/types.ts';

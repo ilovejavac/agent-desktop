@@ -1,7 +1,7 @@
-export default function PluginsPage () {
+export default function PluginsPage() {
     return (
         <>
             <div>plugin page</div>
         </>
-    )
+    );
 }

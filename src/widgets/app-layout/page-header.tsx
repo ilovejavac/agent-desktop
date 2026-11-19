@@ -6,10 +6,10 @@ export function PageHeader({ title, children }: { title: ReactNode; children?: R
     const isDesktop = window.waliIpc !== undefined;
     const content = (
         <div className="flex min-w-0 flex-1 items-center gap-4">
-            <h1 className={`m-0 min-w-0 flex-1 truncate select-none text-[14px] leading-5 font-600 tracking-tight`}>
-                {title}
-            </h1>
-            {children && <div className="flex shrink-0 items-center gap-2 [app-region:no-drag] [-webkit-app-region:no-drag]">{children}</div>}
+            <h1 className={`m-0 min-w-0 flex-1 truncate select-none text-[14px] leading-5 font-600 tracking-tight`}>{title}</h1>
+            {children && (
+                <div className="flex shrink-0 items-center gap-2 [app-region:no-drag] [-webkit-app-region:no-drag]">{children}</div>
+            )}
         </div>
     );
 

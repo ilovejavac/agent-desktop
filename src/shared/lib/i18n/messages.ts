@@ -23,7 +23,7 @@
  * 复数：i18next 用 `_one` / `_other` 后缀 + `count` 变量。中文没有复数变化，
  * 两个 key 内容相同（但都要写，否则类型与「每个语言都必须有」的约束对不上）。
  */
-import { LOCALES, type Locale } from "./types.ts";
+import { type Locale, LOCALES } from './types.ts';
 
 /** 一条文案的值：字符串，或字符串数组（如 reasoningText.phrases）。 */
 type MessageValue = string | readonly string[];
@@ -36,240 +36,255 @@ type Messages = { [key: string]: Localized<MessageValue> | Messages };
 
 /** 判断节点是「叶子」（恰好由语言码组成）还是「目录」（继续嵌套）。 */
 function isLocalized(node: Localized<MessageValue> | Messages): node is Localized<MessageValue> {
-  const keys = Object.keys(node);
-  return keys.length === LOCALES.length && LOCALES.every((locale) => keys.includes(locale));
+    const keys = Object.keys(node);
+    return keys.length === LOCALES.length && LOCALES.every((locale) => keys.includes(locale));
 }
 
 /** 把 key-在前的文案树，翻转成某个语言下 i18next 的嵌套 translation。 */
 function toTranslation(node: Messages, locale: Locale): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
-    out[key] = isLocalized(value) ? value[locale] : toTranslation(value, locale);
-  }
-  return out;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+        out[key] = isLocalized(value) ? value[locale] : toTranslation(value, locale);
+    }
+    return out;
 }
 
 const messages: Messages = {
-  common: {
-    loading: { "zh-CN": "加载中…", en: "Loading…" },
-    language: { "zh-CN": "语言", en: "Language" },
-    followSystem: { "zh-CN": "跟随系统", en: "Follow system" },
-    followSystemDetail: {
-      "zh-CN": "当前系统语言：{{locale}}",
-      en: "System language: {{locale}}",
-    },
-    settings: { "zh-CN": "设置", en: "Settings" },
-  },
-  nav: {
-    chat: { "zh-CN": "对话", en: "Chat" },
-    project: { "zh-CN": "项目", en: "Projects" },
-    automation: { "zh-CN": "自动化", en: "Automation" },
-    extension: { "zh-CN": "扩展", en: "Extensions" },
-    usage: { "zh-CN": "统计", en: "Usage" },
-  },
-  beui: {
-    thinkingShimmer: {
-      default: { "zh-CN": "正在思考…", en: "Thinking…" },
-    },
-    reasoningText: {
-      label: { "zh-CN": "推理中", en: "Reasoning" },
-      phrases: {
-        "zh-CN": ["正在思考", "正在阅读上下文", "正在串联线索", "正在组织回答"],
-        en: ["Thinking", "Reading the context", "Connecting the details", "Forming a response"],
-      },
-    },
-    agentProgress: {
-      label: { "zh-CN": "处理中", en: "Churning" },
-    },
-    agentActivity: {
-      active: {
-        search: { "zh-CN": "正在搜索网络…", en: "Searching the web…" },
-        tool: { "zh-CN": "正在运行工具…", en: "Running tools…" },
-        trace: { "zh-CN": "正在处理这次执行…", en: "Working through the run…" },
-        mixed: { "zh-CN": "正在处理…", en: "Working through it…" },
-        thinking: { "zh-CN": "正在思考…", en: "Thinking…" },
-      },
-      summary: {
-        thoughtFor: { "zh-CN": "完成思考 {{duration}}", en: "Thought for {{duration}}" },
-        searched: { "zh-CN": "已搜索网络", en: "Searched the web" },
-        ranTools_one: { "zh-CN": "运行了 {{count}} 个工具", en: "Ran {{count}} tool" },
-        ranTools_other: { "zh-CN": "运行了 {{count}} 个工具", en: "Ran {{count}} tools" },
-        trace: {
-          "zh-CN": "{{tools}} 次工具调用，{{messages}} 条消息",
-          en: "{{tools}} tool calls, {{messages}} messages",
+    chat: {
+        mermaid: {
+            diagram: { 'zh-CN': 'Mermaid 图表', en: 'Mermaid diagram' },
+            loading: { 'zh-CN': '正在绘制图表…', en: 'Rendering diagram…' },
+            error: { 'zh-CN': '图表无法渲染，请查看源码。', en: 'Unable to render diagram. View the source below.' },
+            source: { 'zh-CN': '查看图表源码', en: 'View diagram source' },
+            controls: { 'zh-CN': '图表缩放控件', en: 'Diagram zoom controls' },
+            zoomIn: { 'zh-CN': '放大图表', en: 'Zoom in' },
+            zoomOut: { 'zh-CN': '缩小图表', en: 'Zoom out' },
+            reset: { 'zh-CN': '重置并适应窗口', en: 'Reset and fit to view' },
+            viewport: { 'zh-CN': '可拖动缩放的图表', en: 'Interactive diagram' },
+            hint: { 'zh-CN': '拖动平移 · Ctrl/⌘ + 滚轮或双指捏合缩放 · 双击放大 · 方向键平移', en: 'Drag to pan · Ctrl/⌘ + wheel or pinch to zoom · Double-click to zoom · Arrow keys to pan' },
         },
-        completed_one: { "zh-CN": "完成了 {{count}} 个步骤", en: "Completed {{count}} step" },
-        completed_other: { "zh-CN": "完成了 {{count}} 个步骤", en: "Completed {{count}} steps" },
-      },
-      moreResults: { "zh-CN": "还有 {{n}} 条", en: "+{{n}} more" },
     },
-    todoList: {
-      title: { "zh-CN": "任务清单", en: "To-dos" },
-      ariaLabel: { "zh-CN": "任务清单", en: "Agent task list" },
-      status: {
-        pending: { "zh-CN": "待处理", en: "Pending" },
-        inProgress: { "zh-CN": "进行中", en: "In progress" },
-        completed: { "zh-CN": "已完成", en: "Completed" },
-        cancelled: { "zh-CN": "已取消", en: "Cancelled" },
-      },
-      progress: {
-        "zh-CN": "已完成 {{completed}} / {{total}}",
-        en: "{{completed}} of {{total}} tasks completed",
-      },
+    common: {
+        loading: { 'zh-CN': '加载中…', en: 'Loading…' },
+        language: { 'zh-CN': '语言', en: 'Language' },
+        followSystem: { 'zh-CN': '跟随系统', en: 'Follow system' },
+        followSystemDetail: {
+            'zh-CN': '当前系统语言：{{locale}}',
+            en: 'System language: {{locale}}',
+        },
+        settings: { 'zh-CN': '设置', en: 'Settings' },
     },
-    toolResult: {
-      status: {
-        running: { "zh-CN": "运行中", en: "Running" },
-        success: { "zh-CN": "已完成", en: "Completed" },
-        error: { "zh-CN": "失败", en: "Failed" },
-        cancelled: { "zh-CN": "已取消", en: "Cancelled" },
-      },
-      copy: { "zh-CN": "复制结果", en: "Copy result" },
-      copied: { "zh-CN": "已复制", en: "Copied" },
-      retry: { "zh-CN": "重新运行", en: "Run again" },
+    nav: {
+        chat: { 'zh-CN': '对话', en: 'Chat' },
+        project: { 'zh-CN': '项目', en: 'Projects' },
+        automation: { 'zh-CN': '自动化', en: 'Automation' },
+        extension: { 'zh-CN': '扩展', en: 'Extensions' },
+        usage: { 'zh-CN': '统计', en: 'Usage' },
     },
-    toolApproval: {
-      title: { "zh-CN": "允许运行这个工具吗？", en: "Allow this tool to run?" },
-      status: {
-        approving: { "zh-CN": "批准中", en: "Approving" },
-        approved: { "zh-CN": "已批准", en: "Approved" },
-        denied: { "zh-CN": "已拒绝", en: "Denied" },
-        running: { "zh-CN": "运行中", en: "Running" },
-        complete: { "zh-CN": "已完成", en: "Completed" },
-        error: { "zh-CN": "失败", en: "Failed" },
-        pending: { "zh-CN": "需要批准", en: "Approval required" },
-      },
-      viewDetails: { "zh-CN": "查看详情", en: "View details" },
-      allowOnce: { "zh-CN": "允许一次", en: "Allow once" },
-      alwaysAllow: { "zh-CN": "始终允许", en: "Always allow" },
-      deny: { "zh-CN": "拒绝", en: "Deny" },
+    beui: {
+        thinkingShimmer: {
+            default: { 'zh-CN': '正在思考…', en: 'Thinking…' },
+        },
+        reasoningText: {
+            label: { 'zh-CN': '推理中', en: 'Reasoning' },
+            phrases: {
+                'zh-CN': ['正在思考', '正在阅读上下文', '正在串联线索', '正在组织回答'],
+                en: ['Thinking', 'Reading the context', 'Connecting the details', 'Forming a response'],
+            },
+        },
+        agentProgress: {
+            label: { 'zh-CN': '处理中', en: 'Churning' },
+        },
+        agentActivity: {
+            active: {
+                search: { 'zh-CN': '正在搜索网络…', en: 'Searching the web…' },
+                tool: { 'zh-CN': '正在运行工具…', en: 'Running tools…' },
+                trace: { 'zh-CN': '正在处理这次执行…', en: 'Working through the run…' },
+                mixed: { 'zh-CN': '正在处理…', en: 'Working through it…' },
+                thinking: { 'zh-CN': '正在思考…', en: 'Thinking…' },
+            },
+            summary: {
+                thoughtFor: { 'zh-CN': '完成思考 {{duration}}', en: 'Thought for {{duration}}' },
+                searched: { 'zh-CN': '已搜索网络', en: 'Searched the web' },
+                ranTools_one: { 'zh-CN': '运行了 {{count}} 个工具', en: 'Ran {{count}} tool' },
+                ranTools_other: { 'zh-CN': '运行了 {{count}} 个工具', en: 'Ran {{count}} tools' },
+                trace: {
+                    'zh-CN': '{{tools}} 次工具调用，{{messages}} 条消息',
+                    en: '{{tools}} tool calls, {{messages}} messages',
+                },
+                completed_one: { 'zh-CN': '完成了 {{count}} 个步骤', en: 'Completed {{count}} step' },
+                completed_other: { 'zh-CN': '完成了 {{count}} 个步骤', en: 'Completed {{count}} steps' },
+            },
+            moreResults: { 'zh-CN': '还有 {{n}} 条', en: '+{{n}} more' },
+        },
+        todoList: {
+            title: { 'zh-CN': '任务清单', en: 'To-dos' },
+            ariaLabel: { 'zh-CN': '任务清单', en: 'Agent task list' },
+            status: {
+                pending: { 'zh-CN': '待处理', en: 'Pending' },
+                inProgress: { 'zh-CN': '进行中', en: 'In progress' },
+                completed: { 'zh-CN': '已完成', en: 'Completed' },
+                cancelled: { 'zh-CN': '已取消', en: 'Cancelled' },
+            },
+            progress: {
+                'zh-CN': '已完成 {{completed}} / {{total}}',
+                en: '{{completed}} of {{total}} tasks completed',
+            },
+        },
+        toolResult: {
+            status: {
+                running: { 'zh-CN': '运行中', en: 'Running' },
+                success: { 'zh-CN': '已完成', en: 'Completed' },
+                error: { 'zh-CN': '失败', en: 'Failed' },
+                cancelled: { 'zh-CN': '已取消', en: 'Cancelled' },
+            },
+            copy: { 'zh-CN': '复制结果', en: 'Copy result' },
+            copied: { 'zh-CN': '已复制', en: 'Copied' },
+            retry: { 'zh-CN': '重新运行', en: 'Run again' },
+        },
+        toolApproval: {
+            title: { 'zh-CN': '允许运行这个工具吗？', en: 'Allow this tool to run?' },
+            status: {
+                approving: { 'zh-CN': '批准中', en: 'Approving' },
+                approved: { 'zh-CN': '已批准', en: 'Approved' },
+                denied: { 'zh-CN': '已拒绝', en: 'Denied' },
+                running: { 'zh-CN': '运行中', en: 'Running' },
+                complete: { 'zh-CN': '已完成', en: 'Completed' },
+                error: { 'zh-CN': '失败', en: 'Failed' },
+                pending: { 'zh-CN': '需要批准', en: 'Approval required' },
+            },
+            viewDetails: { 'zh-CN': '查看详情', en: 'View details' },
+            allowOnce: { 'zh-CN': '允许一次', en: 'Allow once' },
+            alwaysAllow: { 'zh-CN': '始终允许', en: 'Always allow' },
+            deny: { 'zh-CN': '拒绝', en: 'Deny' },
+        },
+        approvalCard: {
+            title: { 'zh-CN': '需要批准', en: 'Approval required' },
+            status: {
+                submitting: { 'zh-CN': '提交中', en: 'Submitting' },
+                approved: { 'zh-CN': '已批准', en: 'Approved' },
+                rejected: { 'zh-CN': '已拒绝', en: 'Rejected' },
+                changesRequested: { 'zh-CN': '已要求修改', en: 'Changes requested' },
+                answered: { 'zh-CN': '已提交回答', en: 'Response submitted' },
+                pending: { 'zh-CN': '需要输入', en: 'Input required' },
+            },
+            approve: { 'zh-CN': '批准', en: 'Approve' },
+            submit: { 'zh-CN': '提交回答', en: 'Submit response' },
+            placeholder: { 'zh-CN': '补充一条回答…', en: 'Add another response…' },
+            dismiss: { 'zh-CN': '关闭', en: 'Dismiss' },
+            previousQuestion: { 'zh-CN': '上一题', en: 'Previous question' },
+            nextQuestion: { 'zh-CN': '下一题', en: 'Next question' },
+            questionProgress: {
+                'zh-CN': '第 {{current}} / {{total}} 题',
+                en: 'Question {{current}} of {{total}}',
+            },
+        },
+        imageGeneration: {
+            status: {
+                queued: { 'zh-CN': '等待生成', en: 'Waiting to generate' },
+                generating: { 'zh-CN': '正在生成图片', en: 'Generating image' },
+                refining: { 'zh-CN': '正在完善细节', en: 'Refining details' },
+                complete: { 'zh-CN': '图片已就绪', en: 'Image ready' },
+                error: { 'zh-CN': '生成失败', en: 'Generation failed' },
+            },
+        },
+        codeBlock: {
+            // 上游 beUI 这里就是英文（"Writing" 表示「正在写入」），中文包刻意保持一致
+            writing: { 'zh-CN': 'Writing', en: 'Writing' },
+            ready: { 'zh-CN': '已完成', en: 'Ready' },
+            copy: { 'zh-CN': '复制代码', en: 'Copy code' },
+            copied: { 'zh-CN': '已复制', en: 'Copied' },
+        },
+        fileDiff: {
+            copy: { 'zh-CN': '复制改动', en: 'Copy diff' },
+            copied: { 'zh-CN': '已复制', en: 'Copied' },
+            applying: { 'zh-CN': '正在应用改动', en: 'Applying changes' },
+            applied: { 'zh-CN': '改动已应用', en: 'Changes applied' },
+            label: { 'zh-CN': '文件改动', en: 'File changes' },
+        },
+        promptInput: {
+            placeholder: { 'zh-CN': '让 agent 做点什么…', en: 'Ask the agent to do something…' },
+            ariaLabel: { 'zh-CN': '输入提示词', en: 'Prompt' },
+            addToPrompt: { 'zh-CN': '添加到输入', en: 'Add to prompt' },
+            chooseModel: { 'zh-CN': '选择模型', en: 'Choose model' },
+            send: { 'zh-CN': '发送', en: 'Send prompt' },
+            stop: { 'zh-CN': '停止生成', en: 'Stop generating' },
+        },
+        streamingResponse: {
+            copy: { 'zh-CN': '复制回答', en: 'Copy response' },
+            copied: { 'zh-CN': '已复制', en: 'Copied' },
+            retry: { 'zh-CN': '重新生成', en: 'Retry response' },
+            helpful: { 'zh-CN': '有帮助', en: 'Helpful' },
+            notHelpful: { 'zh-CN': '没帮助', en: 'Not helpful' },
+        },
+        citations: {
+            title: { 'zh-CN': '来源', en: 'Sources' },
+            viewCitation: { 'zh-CN': '查看引用 {{index}}', en: 'View citation {{index}}' },
+        },
+        message: {
+            responding: { 'zh-CN': '正在回复', en: 'Responding' },
+            fromUser: { 'zh-CN': '用户消息', en: 'User message' },
+            fromAssistant: { 'zh-CN': '助手消息', en: 'Assistant message' },
+        },
+        messageScroller: {
+            conversation: { 'zh-CN': '对话', en: 'Conversation' },
+            navigation: { 'zh-CN': '消息导航', en: 'Message navigation' },
+            message: { 'zh-CN': '消息', en: 'Message' },
+            goTo: { 'zh-CN': '跳转到第 {{index}} / {{total}} 条消息', en: 'Go to message {{index}} of {{total}}' },
+        },
+        messageBubble: {
+            more: { 'zh-CN': '展开', en: 'Show more' },
+            less: { 'zh-CN': '收起', en: 'Show less' },
+        },
+        aiSidebar: {
+            ariaLabel: { 'zh-CN': '资源', en: 'Resources' },
+            rename: { 'zh-CN': '重命名 {{label}}', en: 'Rename {{label}}' },
+            renameAction: { 'zh-CN': '重命名', en: 'Rename' },
+            actions: { 'zh-CN': '{{label}} 的操作', en: 'Actions for {{label}}' },
+            moveUp: { 'zh-CN': '上移', en: 'Move up' },
+            moveDown: { 'zh-CN': '下移', en: 'Move down' },
+            moveInto: { 'zh-CN': '移入 {{label}}', en: 'Move into {{label}}' },
+            moveOut: { 'zh-CN': '移出', en: 'Move out' },
+            moveToTop: { 'zh-CN': '移到顶层', en: 'Move to top level' },
+            moveBusy: { 'zh-CN': '请等待当前移动完成。', en: 'Wait for the current move to finish.' },
+            moveFailed: { 'zh-CN': '移动失败，{{label}} 已还原。', en: 'Move failed. {{label}} was restored.' },
+            renameFailed: {
+                'zh-CN': '重命名失败，{{label}} 已还原。',
+                en: 'Rename failed. {{label}} was restored.',
+            },
+            moved: { 'zh-CN': '已把 {{label}} 移到 {{target}} 的{{position}}。', en: 'Moved {{label}} {{position}} {{target}}.' },
+            movedToTop: { 'zh-CN': '已把 {{label}} 移到顶层。', en: 'Moved {{label}} to the top level.' },
+            itemFallback: { 'zh-CN': '项目', en: 'item' },
+            positionBefore: { 'zh-CN': '前面', en: 'before' },
+            positionInside: { 'zh-CN': '里面', en: 'inside' },
+            positionAfter: { 'zh-CN': '后面', en: 'after' },
+        },
     },
-    approvalCard: {
-      title: { "zh-CN": "需要批准", en: "Approval required" },
-      status: {
-        submitting: { "zh-CN": "提交中", en: "Submitting" },
-        approved: { "zh-CN": "已批准", en: "Approved" },
-        rejected: { "zh-CN": "已拒绝", en: "Rejected" },
-        changesRequested: { "zh-CN": "已要求修改", en: "Changes requested" },
-        answered: { "zh-CN": "已提交回答", en: "Response submitted" },
-        pending: { "zh-CN": "需要输入", en: "Input required" },
-      },
-      approve: { "zh-CN": "批准", en: "Approve" },
-      submit: { "zh-CN": "提交回答", en: "Submit response" },
-      placeholder: { "zh-CN": "补充一条回答…", en: "Add another response…" },
-      dismiss: { "zh-CN": "关闭", en: "Dismiss" },
-      previousQuestion: { "zh-CN": "上一题", en: "Previous question" },
-      nextQuestion: { "zh-CN": "下一题", en: "Next question" },
-      questionProgress: {
-        "zh-CN": "第 {{current}} / {{total}} 题",
-        en: "Question {{current}} of {{total}}",
-      },
+    extension: {
+        library: { 'zh-CN': '资料', en: 'Library' },
+        plugins: { 'zh-CN': '插件', en: 'Plugins' },
+        skills: { 'zh-CN': '技能', en: 'Skills' },
+        connects: { 'zh-CN': '连接器', en: 'Connectors' },
+        new: { 'zh-CN': '新建', en: 'New' },
     },
-    imageGeneration: {
-      status: {
-        queued: { "zh-CN": "等待生成", en: "Waiting to generate" },
-        generating: { "zh-CN": "正在生成图片", en: "Generating image" },
-        refining: { "zh-CN": "正在完善细节", en: "Refining details" },
-        complete: { "zh-CN": "图片已就绪", en: "Image ready" },
-        error: { "zh-CN": "生成失败", en: "Generation failed" },
-      },
+    http: {
+        unknownError: { 'zh-CN': '未知错误', en: 'Unknown error' },
+        timeout: { 'zh-CN': '请求超时', en: 'Request timed out' },
+        networkError: {
+            'zh-CN': '网络异常，请检查后台地址是否能连通',
+            en: 'Network error — check that the backend address is reachable',
+        },
+        requestFailed: { 'zh-CN': '请求失败（HTTP {{status}}）', en: 'Request failed (HTTP {{status}})' },
     },
-    codeBlock: {
-      // 上游 beUI 这里就是英文（"Writing" 表示「正在写入」），中文包刻意保持一致
-      writing: { "zh-CN": "Writing", en: "Writing" },
-      ready: { "zh-CN": "已完成", en: "Ready" },
-      copy: { "zh-CN": "复制代码", en: "Copy code" },
-      copied: { "zh-CN": "已复制", en: "Copied" },
-    },
-    fileDiff: {
-      copy: { "zh-CN": "复制改动", en: "Copy diff" },
-      copied: { "zh-CN": "已复制", en: "Copied" },
-      applying: { "zh-CN": "正在应用改动", en: "Applying changes" },
-      applied: { "zh-CN": "改动已应用", en: "Changes applied" },
-      label: { "zh-CN": "文件改动", en: "File changes" },
-    },
-    promptInput: {
-      placeholder: { "zh-CN": "让 agent 做点什么…", en: "Ask the agent to do something…" },
-      ariaLabel: { "zh-CN": "输入提示词", en: "Prompt" },
-      addToPrompt: { "zh-CN": "添加到输入", en: "Add to prompt" },
-      chooseModel: { "zh-CN": "选择模型", en: "Choose model" },
-      send: { "zh-CN": "发送", en: "Send prompt" },
-      stop: { "zh-CN": "停止生成", en: "Stop generating" },
-    },
-    streamingResponse: {
-      copy: { "zh-CN": "复制回答", en: "Copy response" },
-      copied: { "zh-CN": "已复制", en: "Copied" },
-      retry: { "zh-CN": "重新生成", en: "Retry response" },
-      helpful: { "zh-CN": "有帮助", en: "Helpful" },
-      notHelpful: { "zh-CN": "没帮助", en: "Not helpful" },
-    },
-    citations: {
-      title: { "zh-CN": "来源", en: "Sources" },
-      viewCitation: { "zh-CN": "查看引用 {{index}}", en: "View citation {{index}}" },
-    },
-    message: {
-      responding: { "zh-CN": "正在回复", en: "Responding" },
-      fromUser: { "zh-CN": "用户消息", en: "User message" },
-      fromAssistant: { "zh-CN": "助手消息", en: "Assistant message" },
-    },
-    messageScroller: {
-      conversation: { "zh-CN": "对话", en: "Conversation" },
-      navigation: { "zh-CN": "消息导航", en: "Message navigation" },
-      message: { "zh-CN": "消息", en: "Message" },
-      goTo: { "zh-CN": "跳转到第 {{index}} / {{total}} 条消息", en: "Go to message {{index}} of {{total}}" },
-    },
-    messageBubble: {
-      more: { "zh-CN": "展开", en: "Show more" },
-      less: { "zh-CN": "收起", en: "Show less" },
-    },
-    aiSidebar: {
-      ariaLabel: { "zh-CN": "资源", en: "Resources" },
-      rename: { "zh-CN": "重命名 {{label}}", en: "Rename {{label}}" },
-      renameAction: { "zh-CN": "重命名", en: "Rename" },
-      actions: { "zh-CN": "{{label}} 的操作", en: "Actions for {{label}}" },
-      moveUp: { "zh-CN": "上移", en: "Move up" },
-      moveDown: { "zh-CN": "下移", en: "Move down" },
-      moveInto: { "zh-CN": "移入 {{label}}", en: "Move into {{label}}" },
-      moveOut: { "zh-CN": "移出", en: "Move out" },
-      moveToTop: { "zh-CN": "移到顶层", en: "Move to top level" },
-      moveBusy: { "zh-CN": "请等待当前移动完成。", en: "Wait for the current move to finish." },
-      moveFailed: { "zh-CN": "移动失败，{{label}} 已还原。", en: "Move failed. {{label}} was restored." },
-      renameFailed: {
-        "zh-CN": "重命名失败，{{label}} 已还原。",
-        en: "Rename failed. {{label}} was restored.",
-      },
-      moved: { "zh-CN": "已把 {{label}} 移到 {{target}} 的{{position}}。", en: "Moved {{label}} {{position}} {{target}}." },
-      movedToTop: { "zh-CN": "已把 {{label}} 移到顶层。", en: "Moved {{label}} to the top level." },
-      itemFallback: { "zh-CN": "项目", en: "item" },
-      positionBefore: { "zh-CN": "前面", en: "before" },
-      positionInside: { "zh-CN": "里面", en: "inside" },
-      positionAfter: { "zh-CN": "后面", en: "after" },
-    },
-  },
-  extension: {
-    library: { "zh-CN": "资料库", en: "Library" },
-    plugins: { "zh-CN": "插件", en: "Plugins" },
-    skills: { "zh-CN": "Skill", en: "Skills" },
-    connects: { "zh-CN": "连接器", en: "Connectors" },
-    new: { "zh-CN": "新建", en: "New" },
-  },
-  http: {
-    unknownError: { "zh-CN": "未知错误", en: "Unknown error" },
-    timeout: { "zh-CN": "请求超时", en: "Request timed out" },
-    networkError: {
-      "zh-CN": "网络异常，请检查后台地址是否能连通",
-      en: "Network error — check that the backend address is reachable",
-    },
-    requestFailed: { "zh-CN": "请求失败（HTTP {{status}}）", en: "Request failed (HTTP {{status}})" },
-  },
 };
 
 /**
  * i18next 初始化用的 `resources`。
  * 由 `LOCALES` 派生，加语言时只改 types.ts 的 LOCALES，这里自动跟上（少语言会报类型错）。
  */
-export const resources = Object.fromEntries(
-  LOCALES.map((locale) => [locale, { translation: toTranslation(messages, locale) }]),
-) as Record<Locale, { translation: Record<string, unknown> }>;
+export const resources = Object.fromEntries(LOCALES.map((locale) => [locale, { translation: toTranslation(messages, locale) }])) as Record<
+    Locale,
+    { translation: Record<string, unknown> }
+>;
 
 export { messages };

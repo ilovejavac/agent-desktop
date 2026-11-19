@@ -1,5 +1,5 @@
-import type { ComponentProps, ElementType } from "react";
-import type { HTMLMotionProps, HTMLElements } from "motion/react";
+import type { ComponentProps, ElementType } from 'react';
+import type { HTMLElements, HTMLMotionProps } from 'motion/react';
 
 /**
  * React 允许在 JSX 上写任意 `data-*`（`<div data-slot="nav" />` 合法），
@@ -10,7 +10,7 @@ import type { HTMLMotionProps, HTMLElements } from "motion/react";
  * 把 `className` 之类写成别的名字依然会被报出来。
  */
 export type DataAttributes = {
-  [K in `data-${string}`]?: string | number | boolean | undefined;
+    [K in `data-${string}`]?: string | number | boolean | undefined;
 };
 
 /**
@@ -33,8 +33,7 @@ export type DataAttributes = {
  *
  * 组件确实需要 children 时，直接用 `ComponentProps<T>`，别用这个。
  */
-export type Props<T extends ElementType> = Omit<ComponentProps<T>, "children"> &
-  DataAttributes;
+export type Props<T extends ElementType> = Omit<ComponentProps<T>, 'children'> & DataAttributes;
 
 /**
  * 用 `U` 覆盖 `T` 里的同名字段，其余字段保留。
@@ -88,8 +87,4 @@ export type Override<T, U> = Omit<T, keyof U> & U;
  *         return <motion.div {...rest} className={cn("rounded-lg", className)} />
  *     }
  */
-export type MotionProps<T extends keyof HTMLElements> = Omit<
-  HTMLMotionProps<T>,
-  "children"
-> &
-  DataAttributes;
+export type MotionProps<T extends keyof HTMLElements> = Omit<HTMLMotionProps<T>, 'children'> & DataAttributes;

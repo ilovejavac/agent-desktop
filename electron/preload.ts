@@ -1,6 +1,6 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer } from 'electron';
 
-import { EVENT_CHANNEL_PATTERN, IPC_CHANNEL_PATTERN } from "./ipc/channel.ts";
+import { EVENT_CHANNEL_PATTERN, IPC_CHANNEL_PATTERN } from './ipc/channel.ts';
 
 /**
  * Preload：把**一个通用 invoke + 一个通用 on** 暴露给渲染进程。
@@ -33,20 +33,20 @@ ipcRenderer.on('wali:thread-disconnected', (_event, connection: { group: string;
 
 const bridge = {
     platform: process.platform,
-    requestThreadPort: (group: string, nonce: string): void => { ipcRenderer.send('wali:thread-connect', group, nonce); },
+    requestThreadPort: (group: string, nonce: string): void => {
+        ipcRenderer.send('wali:thread-connect', group, nonce);
+    },
 
     invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {
-        if (typeof channel !== "string" || !IPC_CHANNEL_PATTERN.test(channel)) {
-            return Promise.reject(
-                new Error(`[preload] 不是合法的命令通道名: ${String(channel)}（期望 <分组>:<方法>:ipc）`),
-            );
+        if (typeof channel !== 'string' || !IPC_CHANNEL_PATTERN.test(channel)) {
+            return Promise.reject(new Error(`[preload] 不是合法的命令通道名: ${String(channel)}（期望 <分组>:<方法>:ipc）`));
         }
         return ipcRenderer.invoke(channel, ...args);
     },
 
     /** 主进程 → 渲染层的事件；返回取消订阅函数 */
     on: (event: string, listener: (payload: unknown) => void): (() => void) => {
-        if (typeof event !== "string" || !EVENT_CHANNEL_PATTERN.test(event)) {
+        if (typeof event !== 'string' || !EVENT_CHANNEL_PATTERN.test(event)) {
             // 只可能由代码 bug 触发（名字是渲染层客户端按类型拼的），
             // 但订阅失败不该把应用带崩，所以记一条错并返回空的取消函数
             console.error(`[preload] 不是合法的事件通道名: ${String(event)}（期望 <分组>:<事件>:events）`);
@@ -63,4 +63,4 @@ const bridge = {
 /** 给渲染层用的类型（src/vite-env.d.ts 里的 Window.waliIpc） */
 export type WaliIpcBridge = typeof bridge;
 
-contextBridge.exposeInMainWorld("waliIpc", bridge);
+contextBridge.exposeInMainWorld('waliIpc', bridge);

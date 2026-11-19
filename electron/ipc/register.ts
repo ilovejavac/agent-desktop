@@ -1,8 +1,8 @@
-import { ipcMain } from "electron";
+import { ipcMain } from 'electron';
 
-import { SLOW_HANDLER_WARN_MS } from "../diagnostics.ts";
-import { IPC_CHANNEL_PATTERN, channelOf } from "./channel.ts";
-import { modules } from "~/service.generated.ts?main";
+import { SLOW_HANDLER_WARN_MS } from '../diagnostics.ts';
+import { channelOf, IPC_CHANNEL_PATTERN } from './channel.ts';
+import { modules } from '~/service.generated.ts?main';
 import { isTask } from '../thread/contract.ts';
 
 /**
@@ -29,21 +29,19 @@ export function registerIpcModules(): string[] {
     const channels: string[] = [];
 
     for (const [group, handlers] of Object.entries(modules as HandlerTable)) {
-        if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
+        if (handlers === null || typeof handlers !== 'object' || Array.isArray(handlers)) {
             throw new Error(
-                `[ipc] service/${group}.main.ts 的 export default 必须是一个对象（当前是 ${Array.isArray(handlers) ? "数组" : typeof handlers}）`,
+                `[ipc] service/${group}.main.ts 的 export default 必须是一个对象（当前是 ${Array.isArray(handlers) ? '数组' : typeof handlers}）`,
             );
         }
 
         for (const [methodName, impl] of Object.entries(handlers)) {
             if (isTask(impl)) throw new Error(`MAIN_TASK_FORBIDDEN: ${group}.${methodName}`);
-            if (typeof impl !== "function") {
-                throw new Error(
-                    `[ipc] ${group}.${methodName} 不是函数（${typeof impl}），只有函数才会被注册为命令`,
-                );
+            if (typeof impl !== 'function') {
+                throw new Error(`[ipc] ${group}.${methodName} 不是函数（${typeof impl}），只有函数才会被注册为命令`);
             }
 
-            const channel = channelOf(group, methodName, "ipc");
+            const channel = channelOf(group, methodName, 'ipc');
             if (!IPC_CHANNEL_PATTERN.test(channel)) {
                 throw new Error(
                     `[ipc] 通道名不合法: "${channel}"\n    分组名=${group}（文件名，小写字母/数字/连字符）\n    方法名=${methodName}（export default 的键，必须是合法标识符）`,
@@ -80,7 +78,7 @@ export function registerIpcModules(): string[] {
 
     // 这条日志是"这个应用到底暴露了哪些通道"的审计入口 ——
     // 它来自真实注册结果，比手写清单可靠，别删。
-    console.log(`[ipc] 已注册 ${channels.length} 个命令通道: ${channels.join(", ") || "（无）"}`);
+    console.log(`[ipc] 已注册 ${channels.length} 个命令通道: ${channels.join(', ') || '（无）'}`);
 
     return channels;
 }

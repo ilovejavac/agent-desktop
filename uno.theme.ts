@@ -13,26 +13,26 @@
  * `bg-[linear-gradient(...var(--muted-foreground)...)]`，那部分绕过 UnoCSS，
  * 只有 CSS 变量本体能让它变色。
  */
-import type { Variant } from "unocss";
+import type { Variant } from 'unocss';
 
 /** beUI registry 组件用到的语义色（shadcn 命名）。变量本体见 src/app/global.css。 */
 const semanticColors = {
-    background: "var(--background)",
-    foreground: "var(--foreground)",
-    card: { DEFAULT: "var(--card)", foreground: "var(--card-foreground)" },
-    popover: { DEFAULT: "var(--popover)", foreground: "var(--popover-foreground)" },
-    primary: { DEFAULT: "var(--primary)", foreground: "var(--primary-foreground)" },
-    secondary: { DEFAULT: "var(--secondary)", foreground: "var(--secondary-foreground)" },
-    muted: { DEFAULT: "var(--muted)", foreground: "var(--muted-foreground)" },
-    accent: { DEFAULT: "var(--accent)", foreground: "var(--accent-foreground)" },
-    destructive: { DEFAULT: "var(--destructive)", foreground: "var(--destructive-foreground)" },
-    success: "var(--success)",
-    warning: "var(--warning)",
+    background: 'var(--background)',
+    foreground: 'var(--foreground)',
+    card: { DEFAULT: 'var(--card)', foreground: 'var(--card-foreground)' },
+    popover: { DEFAULT: 'var(--popover)', foreground: 'var(--popover-foreground)' },
+    primary: { DEFAULT: 'var(--primary)', foreground: 'var(--primary-foreground)' },
+    secondary: { DEFAULT: 'var(--secondary)', foreground: 'var(--secondary-foreground)' },
+    muted: { DEFAULT: 'var(--muted)', foreground: 'var(--muted-foreground)' },
+    accent: { DEFAULT: 'var(--accent)', foreground: 'var(--accent-foreground)' },
+    destructive: { DEFAULT: 'var(--destructive)', foreground: 'var(--destructive-foreground)' },
+    success: 'var(--success)',
+    warning: 'var(--warning)',
     /** `border-border` / `divide-border` / `bg-border` 都靠这个 key。 */
-    border: "var(--border)",
-    "border-strong": "var(--border-strong)",
-    input: "var(--input)",
-    ring: "var(--ring)",
+    border: 'var(--border)',
+    'border-strong': 'var(--border-strong)',
+    input: 'var(--input)',
+    ring: 'var(--ring)',
 } as const;
 
 export const theme = {
@@ -45,11 +45,10 @@ export const theme = {
      */
     animation: {
         keyframes: {
-            marquee: "{from{transform:translateX(0)}to{transform:translateX(calc(-100% - var(--gap)))}}",
-            "marquee-vertical":
-                "{from{transform:translateY(0)}to{transform:translateY(calc(-100% - var(--gap)))}}",
+            marquee: '{from{transform:translateX(0)}to{transform:translateX(calc(-100% - var(--gap)))}}',
+            'marquee-vertical': '{from{transform:translateY(0)}to{transform:translateY(calc(-100% - var(--gap)))}}',
         },
-        counts: { marquee: "infinite", "marquee-vertical": "infinite" },
+        counts: { marquee: 'infinite', 'marquee-vertical': 'infinite' },
     },
 
     /**
@@ -58,12 +57,12 @@ export const theme = {
      * 而 `mask-image` 不在那张表里（`border-color` / `font-size` 在，所以只有它失效）。
      */
     property: {
-        "mask-image": "mask-image",
+        'mask-image': 'mask-image',
     },
 
     /** registry 的 prediction-market-card 用 `font-display` 做标题；本项目只有一套字体。 */
     font: {
-        display: ["inherit"],
+        display: ['inherit'],
     },
 } as const;
 
@@ -72,12 +71,12 @@ export const theme = {
  * registry 用 `pointer-coarse:` 表达「触屏上别做强 hover 效果」，共 37 处，所以要补。
  */
 const pointerMedia: Array<[string, string]> = [
-    ["pointer-coarse", "(pointer: coarse)"],
-    ["pointer-fine", "(pointer: fine)"],
-    ["pointer-none", "(pointer: none)"],
-    ["any-pointer-coarse", "(any-pointer: coarse)"],
-    ["any-pointer-fine", "(any-pointer: fine)"],
-    ["any-pointer-none", "(any-pointer: none)"],
+    ['pointer-coarse', '(pointer: coarse)'],
+    ['pointer-fine', '(pointer: fine)'],
+    ['pointer-none', '(pointer: none)'],
+    ['any-pointer-coarse', '(any-pointer: coarse)'],
+    ['any-pointer-fine', '(any-pointer: fine)'],
+    ['any-pointer-none', '(any-pointer: none)'],
 ];
 
 export const variants: Variant[] = [

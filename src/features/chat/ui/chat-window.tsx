@@ -1,407 +1,307 @@
+import { useId, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { AgentActivity } from '@/shared/ui/agents/agent-activity';
+import { AgentDisclosure } from '@/shared/ui/agents/agent-disclosure.tsx';
+import { ReasoningText } from '@/shared/ui/agents/loading-states/reasoning-text.tsx';
+import { Loader } from '@/shared/ui/motion/loader.tsx';
 import {
     Message,
     MessageBubble,
     MessageBubbleContent,
-    MessageContent, MessageFooter,
-    MessageGroup, MessageHeader
-} from "@/shared/ui/agents/message.tsx";
-import {useReducedMotion} from "motion/react";
-import {AgentActivity, AgentActivityItem} from "@/shared/ui/agents/agent-activity";
-import {RotateCcw} from "lucide-react";
-import { StreamingResponse } from "@/shared/ui/agents/streaming-response";
-import {CitationItem} from "@/shared/ui/agents/citations.tsx";
-import {ToolResult, type ToolResultStatus, ToolResultOutput} from "@/shared/ui/agents/tool-result.tsx";
+    MessageContent,
+    MessageGroup,
+    MessageScroller,
+} from '@/shared/ui/agents/message.tsx';
+import { StreamingResponse } from '@/shared/ui/agents/streaming-response.tsx';
+import { ToolResult } from '@/shared/ui/agents/tool-result.tsx';
+import type { ChatActivity, ChatBlock, ChatMessage, ChatRun, ChatState, ChatTextBlock } from '../model/types.ts';
+import { activityLabel, activityPhrases } from '../model/activity.ts';
+import { ChatMarkdown } from './chat-markdown.tsx';
+import { ChatToolGroup, groupConsecutiveTools, toolTitle, type ToolGroups } from './chat-tool-group.tsx';
 
-export function MessageUsage() {
-    return (
-        <MessageGroup spacing="default">
-            <Message from="user" animateIn>
-                <MessageContent>
-                    <MessageHeader>
-                        <span>Now</span>
-                    </MessageHeader>
-                    <MessageBubble variant="solid">
-                        <MessageBubbleContent>
-                            Can you summarize the release notes?
-                        </MessageBubbleContent>
-                    </MessageBubble>
-                    <MessageFooter>Delivered</MessageFooter>
-                </MessageContent>
-            </Message>
-
-            <Message from="assistant">
-                <MessageContent>
-                    <MessageHeader>
-                        <span>Just now</span>
-                    </MessageHeader>
-                    <MessageBubble variant="soft">
-                        <MessageBubbleContent>
-                            The release improves streaming, navigation, and recovery states.
-                        </MessageBubbleContent>
-                    </MessageBubble>
-                </MessageContent>
-            </Message>
-        </MessageGroup>
-    );
-}
-
-
-
-const REASONING = [
-    "Reading the request and separating the content model from its presentation.",
-    "The activity shell can stay consistent while each event supplies its own compact renderer.",
-    "Text remains freeform so partial tokens can update without recreating the surrounding timeline.",
-    "As each sentence wraps, the measured stream moves upward through a single transform instead of repeatedly jumping the native scroll position.",
-    "Older context stays available above the fold while the newest tokens remain crisp at the bottom edge.",
-    "Once the run finishes, the viewport switches from automatic following to ordinary user-controlled scrolling.",
-    "Opening the completed disclosure returns to the beginning so the reasoning can be read in order.",
-    "The capped viewport follows the latest sentence and preserves the full log after completion.",
-].join("\n");
-
-let CHARACTERS_PER_SECOND = 90;
-const STREAM_SECONDS = REASONING.length / CHARACTERS_PER_SECOND;
-
-function StreamingTextDemo() {
-    const reduce = useReducedMotion() ?? false;
-    const [stream, setStream] = useState("");
-    const [complete, setComplete] = useState(false);
-
-    useEffect(() => {
-        if (reduce) {
-            setStream(REASONING);
-            setComplete(true);
-            return;
-        }
-
-        const startedAt = performance.now();
-        let frame = 0;
-        let completionTimer: number | undefined;
-
-        const streamNextFrame = (now: number) => {
-            const cursor = Math.min(
-                REASONING.length,
-                Math.floor(((now - startedAt) / 1000) * CHARACTERS_PER_SECOND),
-            );
-            const next = REASONING.slice(0, cursor);
-            setStream((current) => (current === next ? current : next));
-
-            if (cursor === REASONING.length) {
-                completionTimer = window.setTimeout(() => setComplete(true), 500);
-            } else {
-                frame = requestAnimationFrame(streamNextFrame);
-            }
-        };
-
-        frame = requestAnimationFrame(streamNextFrame);
-        return () => {
-            cancelAnimationFrame(frame);
-            if (completionTimer) window.clearTimeout(completionTimer);
-        };
-    }, [reduce]);
-
-    const items: AgentActivityItem[] = stream
-        .split("\n")
-        .filter(Boolean)
-        .map((content, index) => ({
-            id: `reasoning-${index}`,
-            type: "text",
-            content,
-        }));
-
+function ChatThinkingBlock({ block }: { block: ChatTextBlock }) {
+    const [open, setOpen] = useState(false);
     return (
         <AgentActivity
-            items={items}
+            items={[{ id: String(block.index), type: 'text', content: <span className="whitespace-pre-wrap">{block.text}</span> }]}
             contentType="text"
-            status={complete ? "complete" : "working"}
-            duration={STREAM_SECONDS}
-            defaultOpen={reduce}
-            collapseOnComplete={!reduce}
-            maxHeight={180}
+            status={block.status === 'streaming' ? 'working' : 'complete'}
+            summary="思考"
+            open={open}
+            onOpenChange={setOpen}
+            animateHeight
+            maxHeight={120}
+            className="[&>button]:h-6 [&>div[role=status]]:h-6"
+            contentClassName="py-1"
         />
     );
 }
 
-export function AgentActivityTextPreview() {
-    const [run, setRun] = useState(0);
-
-    return (
-        <div className="relative h-[330px] w-full max-w-lg">
-            <StreamingTextDemo key={run} />
-            <button
-                type="button"
-                onClick={() => setRun((current) => current + 1)}
-                className="absolute bottom-0 left-0 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-                <RotateCcw className="size-3" />
-                Replay
-            </button>
-        </div>
-    );
-}
-
-
-const PIECES = [
-    "A streaming response can link directly to ",
-    "Motion's React guide",
-    " while the rest of the answer continues to arrive.",
-    "The same response can preserve useful structure:",
-    "Links stay interactive as nearby text streams",
-    "Lists keep their spacing and hierarchy",
-    "Code remains readable without shifting the response",
-    "Set ",
-    "aria-busy",
-    " while new content is still arriving.",
-    'const status = complete ? "ready" : "streaming";',
-] as const;
-
-const STARTS = PIECES.map((_, index) =>
-    PIECES.slice(0, index).reduce((total, piece) => total + piece.length, 0),
-);
-const RESPONSE_LENGTH = PIECES.reduce((total, piece) => total + piece.length, 0);
-const RESPONSE_MARKDOWN = `A streaming response can link directly to [Motion's React guide](https://motion.dev/docs/react) while the rest of the answer continues to arrive.
-
-The same response can preserve useful structure:
-
-- Links stay interactive as nearby text streams
-- Lists keep their spacing and hierarchy
-- Code remains readable without shifting the response
-
-Set \`aria-busy\` while new content is still arriving.
-
-\`\`\`tsx
-const status = complete ? "ready" : "streaming";
-\`\`\``;
-
-CHARACTERS_PER_SECOND = 110;
-
-const RESPONSE_SOURCES: CitationItem[] = [
-    {
-        id: "motion-react",
-        title: "Motion for React",
-        domain: "motion.dev",
-        url: "https://motion.dev/docs/react",
-    },
-    // {
-    //     id: "aria-busy",
-    //     title: "ARIA live regions",
-    //     domain: "developer.mozilla.org",
-    //     url: "https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-busy",
-    // },
-    // {
-    //     id: "react-rendering",
-    //     title: "Rendering elements",
-    //     domain: "react.dev",
-    //     url: "https://react.dev/learn/conditional-rendering",
-    // },
-];
-
-function ResponseDemo({ onReplay }: { onReplay: () => void }) {
-    const reduce = useReducedMotion() ?? false;
-    const [cursor, setCursor] = useState(reduce ? RESPONSE_LENGTH : 0);
-    const [complete, setComplete] = useState(reduce);
-
-    const reveal = (index: number) =>
-        PIECES[index].slice(0, Math.max(0, cursor - STARTS[index]));
-    const started = (index: number) => cursor > STARTS[index];
-
-    useEffect(() => {
-        if (reduce) return;
-
-        const startedAt = performance.now();
-        let frame = 0;
-        let completionTimer: number | undefined;
-        const stream = (now: number) => {
-            const cursor = Math.min(
-                RESPONSE_LENGTH,
-                Math.floor(((now - startedAt) / 1000) * CHARACTERS_PER_SECOND),
-            );
-            setCursor(cursor);
-            if (cursor < RESPONSE_LENGTH) frame = requestAnimationFrame(stream);
-            else completionTimer = window.setTimeout(() => setComplete(true), 450);
-        };
-
-        frame = requestAnimationFrame(stream);
-        return () => {
-            cancelAnimationFrame(frame);
-            if (completionTimer) window.clearTimeout(completionTimer);
-        };
-    }, [reduce]);
-
+function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; showActions?: boolean }) {
+    if (block.type === 'thinking') return <ChatThinkingBlock block={block} />;
+    if (block.type === 'tool') {
+        const running = block.status === 'pending' || block.status === 'running';
+        return (
+            <ToolResult
+                tool={block.name || '工具'}
+                title={running ? `正在运行 ${toolTitle(block)}` : toolTitle(block)}
+                animateTitle={false}
+                kind={block.name === 'bash' ? 'terminal' : 'custom'}
+                status={block.status === 'pending' ? 'running' : block.status}
+                meta={block.durationMs === undefined ? undefined : `${block.durationMs}ms`}
+                copyText={block.output}
+                maxHeight={220}
+                collapseOnComplete
+                defaultOpen={false}
+                className="[&>button]:min-h-6 [&>button]:py-0 [&>div>div]:pt-0.5"
+                contentClassName="px-2 py-1">
+                {block.argumentsText && (
+                    <pre className="mb-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">{block.argumentsText}</pre>
+                )}
+                <pre className="whitespace-pre-wrap break-words font-mono text-xs">{block.output}</pre>
+            </ToolResult>
+        );
+    }
     return (
         <StreamingResponse
-            status={complete ? "complete" : "streaming"}
-            copyText={RESPONSE_MARKDOWN}
-            onRetry={onReplay}
-            sources={RESPONSE_SOURCES}
-        >
-            <p>
-                {reveal(0)}
-                {started(1) ? (
-                    <a
-                        href="https://motion.dev/docs/react"
-                        target="_blank"
-                        rel="noreferrer noopener"
-                    >
-                        {reveal(1)}
-                    </a>
-                ) : null}
-                {reveal(2)}
-            </p>
-            {started(3) ? <p>{reveal(3)}</p> : null}
-            {started(4) ? (
-                <ul>
-                    <li>{reveal(4)}</li>
-                    {started(5) ? <li>{reveal(5)}</li> : null}
-                    {started(6) ? <li>{reveal(6)}</li> : null}
-                </ul>
-            ) : null}
-            {started(7) ? (
-                <p>
-                    {reveal(7)}
-                    {started(8) ? <code>{reveal(8)}</code> : null}
-                    {reveal(9)}
-                </p>
-            ) : null}
-            {started(10) ? (
-                <pre>
-          <code>{reveal(10)}</code>
-        </pre>
-            ) : null}
-            {/*<ToolResultTerminalPreview />*/}
+            status={block.status === 'streaming' ? 'streaming' : block.status === 'complete' ? 'complete' : 'error'}
+            copyText={block.text}
+            showActions={showActions && block.status === 'complete'}
+            contentClassName="[&_pre]:my-0 [&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent [&_pre]:p-0 [&_pre_code]:rounded-none [&_pre_code]:text-xs">
+            <ChatMarkdown text={block.text} streaming={block.status === 'streaming'} />
         </StreamingResponse>
     );
 }
 
-export function StreamingResponsePreview() {
-    const [run, setRun] = useState(0);
+const textOf = (message: ChatMessage) => message.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('');
 
+function ChatMessageRow({
+    message,
+    toolGroups,
+    actionBlock,
+}: {
+    message: ChatMessage;
+    toolGroups?: ToolGroups;
+    actionBlock?: ChatBlock;
+}) {
     return (
-        <div className="relative h-[500px] w-full max-w-xl">
-            <ResponseDemo key={run} onReplay={() => setRun((value) => value + 1)} />
-            <button
-                type="button"
-                onClick={() => setRun((value) => value + 1)}
-                className="absolute bottom-0 left-0 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-                <RotateCcw className="size-3" />
-                Replay
-            </button>
+        <Message from={message.role} data-turn={message.turn}>
+            <MessageContent className="min-w-0 w-full">
+                {message.role === 'user' ? (
+                    <MessageBubble variant="solid">
+                        <MessageBubbleContent>
+                            <div className="whitespace-pre-wrap break-words">{textOf(message)}</div>
+                        </MessageBubbleContent>
+                    </MessageBubble>
+                ) : (
+                    <div className="w-full space-y-1">
+                        {message.blocks.map((block) => {
+                            if (block.type === 'tool' && toolGroups) {
+                                const tools = toolGroups.get(block);
+                                if (!tools) return null; // This call belongs to an earlier group's disclosure.
+                                if (tools.length > 1)
+                                    return (
+                                        <ChatToolGroup key={block.toolCallId} tools={tools}>
+                                            {tools.map((tool) => (
+                                                <ChatContentBlock key={tool.toolCallId} block={tool} />
+                                            ))}
+                                        </ChatToolGroup>
+                                    );
+                            }
+                            return (
+                                <ChatContentBlock
+                                    key={`${block.index}:${block.type}`}
+                                    block={block}
+                                    showActions={block === actionBlock}
+                                />
+                            );
+                        })}
+                        {message.error && (
+                            <p role="alert" className="text-sm text-destructive">
+                                {message.error}
+                            </p>
+                        )}
+                    </div>
+                )}
+            </MessageContent>
+        </Message>
+    );
+}
+
+function ChatAssistantMessages({
+    messages,
+    toolGroups = groupConsecutiveTools(messages),
+}: {
+    messages: ChatMessage[];
+    toolGroups?: ToolGroups;
+}) {
+    return (
+        <>
+            {messages
+                .filter((message) => message.error || message.blocks.some((block) => block.type !== 'tool' || toolGroups.has(block)))
+                .map((message) => (
+                    <ChatMessageRow key={message.id} message={message} toolGroups={toolGroups} />
+                ))}
+        </>
+    );
+}
+
+function ChatRunLoading({ activity }: { activity?: ChatActivity }) {
+    return (
+        <div data-slot="chat-run-loading" className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
+            <span role="status" aria-label={activityLabel(activity)} className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                <span aria-hidden="true"><Loader variant="comet" size={16} speed={1.2} className="text-muted-foreground" /></span>
+                <span data-slot="chat-activity-text" className="font-medium">
+                        <ReasoningText
+                            phrases={activityPhrases(activity)}
+                            variant="random"
+                            shuffle
+                            interval={2600}
+                            indicator={<span />}
+                            className="[&>span:first-child]:hidden"
+                        />
+                </span>
+            </span>
         </div>
     );
 }
 
-
-
-
-const OUTPUT = [
-    "$ bun test tests/a11y.test.tsx",
-    "bun test v1.3.14",
-    "✓ StreamingResponse complete",
-    "✓ ToolApproval pending",
-    "✓ Citations expanded",
-    "49 pass · 0 fail",
-] as const;
-
-// 终端类 tool result 的演示节奏：逐行吐出来，吐完之后再停留一下才从 running 翻成 success。
-const TOOL_RESULT_LINES_PER_SECOND = 6;
-const TOOL_RESULT_SETTLE_MS = 4500;
-
-/**
- * 驱动 ToolResult 的「正在跑」状态：按固定速率把 lineCount 行输出逐行放出来。
- *
- * 返回 `visible`（当前应显示的行数，直接喂给 `slice(0, visible)`）与 `status`
- * （`running` → 全部行可见后稍作停留再变 `success`）。走 requestAnimationFrame
- * 而不是 setInterval，所以掉帧时不会补出一串时间戳；`prefers-reduced-motion`
- * 下直接给最终态，不播动画。
- */
-function useToolResultDemo(lineCount: number): {
-    visible: number;
-    status: ToolResultStatus;
-} {
-    const reduce = useReducedMotion() ?? false;
-    const [visible, setVisible] = useState(reduce ? lineCount : 0);
-    const [complete, setComplete] = useState(reduce);
-
-    useEffect(() => {
-        if (reduce) return;
-
-        const startedAt = performance.now();
-        let frame = 0;
-        let completionTimer: number | undefined;
-
-        const reveal = (now: number) => {
-            const next = Math.min(
-                lineCount,
-                Math.floor(((now - startedAt) / 1000) * TOOL_RESULT_LINES_PER_SECOND),
-            );
-            setVisible(next);
-
-            if (next < lineCount) {
-                frame = requestAnimationFrame(reveal);
-            } else {
-                completionTimer = window.setTimeout(
-                    () => setComplete(true),
-                    TOOL_RESULT_SETTLE_MS,
-                );
-            }
-        };
-
-        frame = requestAnimationFrame(reveal);
-        return () => {
-            cancelAnimationFrame(frame);
-            if (completionTimer) window.clearTimeout(completionTimer);
-        };
-    }, [lineCount, reduce]);
-
-    return { visible, status: complete ? "success" : "running" };
-}
-
-function TerminalRun({ onReplay }: { onReplay: () => void }) {
-    const { visible, status } = useToolResultDemo(OUTPUT.length);
-    const output = OUTPUT.slice(0, visible).join("\n");
-
-    return (
-        <ToolResult
-            tool="terminal.run"
-            title={status === "running" ? "Running accessibility tests" : "Tests passed"}
-            kind="terminal"
-            status={status}
-            meta={status === "success" ? "2.9s" : undefined}
-            copyText={output}
-            onRetry={onReplay}
-            maxHeight={150}
-        >
-            <ToolResultOutput>{output}</ToolResultOutput>
-        </ToolResult>
-    );
-}
-
-export function ToolResultTerminalPreview() {
-    const [run, setRun] = useState(0);
-    const replay = () => setRun((value) => value + 1);
-
-    return (
-        <div className="relative h-[330px] w-full max-w-lg">
-            <TerminalRun key={run} onReplay={replay} />
-            <button
-                type="button"
-                onClick={replay}
-                className="absolute bottom-0 left-0 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-                <RotateCcw className="size-3" />
-                Replay
-            </button>
-        </div>
-    );
-}
-
-export function ChatWindow() {
+function ChatRunContent({ messages, run, activity }: { messages: ChatMessage[]; run?: ChatRun; activity?: ChatActivity }) {
+    const [open, setOpen] = useState(false);
+    // Reopening a completed record resets nested disclosures to collapsed.
+    const [reviewing, setReviewing] = useState(run?.status === 'complete');
+    const contentId = useId();
+    const triggerId = `${contentId}-trigger`;
+    const complete = run?.status === 'complete';
+    const expanded = !complete || open;
+    const assistants = messages.filter((message) => message.role === 'assistant');
+    const finalTurn = assistants.at(-1)?.turn;
+    // Keep the same disclosure and message instances across completion so old
+    // collapsed groups do not remount and flash open when the run settles.
+    const history = complete
+        ? assistants
+              .map((message) => ({
+                  ...message,
+                  blocks: message.blocks.filter((block) => message.turn !== finalTurn || block.type !== 'text'),
+              }))
+              .filter((message) => message.blocks.length || message.error)
+        : assistants;
+    const answers = complete
+        ? assistants
+              .filter((message) => message.turn === finalTurn)
+              .map((message) => ({ ...message, blocks: message.blocks.filter((block) => block.type === 'text') }))
+              .filter((message) => message.blocks.length)
+        : [];
+    const actionBlock = answers.at(-1)?.blocks.at(-1);
+    const seconds = run ? Math.max(0, Math.floor(((run.endedAt ?? run.startedAt) - run.startedAt) / 1000)) : 0;
+    const duration = seconds < 60 ? `${seconds}秒`
+        : seconds < 3600 ? `${Math.floor(seconds / 60)}分 ${seconds % 60}秒`
+        : `${Math.floor(seconds / 3600)}小时 ${Math.floor(seconds % 3600 / 60)}分 ${seconds % 60}秒`;
 
     return (
         <>
-            <AgentActivityTextPreview />
-            <StreamingResponsePreview />
-            <ToolResultTerminalPreview />
+            {messages
+                .filter((message) => message.role === 'user')
+                .map((message) => (
+                    <ChatMessageRow key={message.id} message={message} />
+                ))}
+            {run?.status === 'running' && <ChatRunLoading activity={activity} />}
+            <div data-slot={complete && history.length > 0 ? 'chat-run-history' : undefined} className="w-full">
+                {complete && history.length > 0 && (
+                    <button
+                        id={triggerId}
+                        type="button"
+                        aria-expanded={expanded}
+                        aria-controls={contentId}
+                        onClick={() => {
+                            if (!expanded) setReviewing(true);
+                            setOpen(!expanded);
+                        }}
+                        className="flex min-h-6 w-full items-center gap-1 rounded-md text-sm leading-6 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                        <span>用时 {duration}</span>
+                        <ChevronRight aria-hidden="true" className={`size-3.5 ${expanded ? 'rotate-90' : ''}`} />
+                    </button>
+                )}
+                <AgentDisclosure
+                    id={contentId}
+                    role="region"
+                    aria-labelledby={complete && history.length > 0 ? triggerId : undefined}
+                    open={expanded}
+                    animateHeight>
+                    <MessageGroup spacing="compact" className="gap-1 py-1">
+                        <ChatAssistantMessages
+                            key={reviewing ? 'review' : 'live'}
+                            messages={history}
+                            toolGroups={groupConsecutiveTools(assistants)}
+                        />
+                    </MessageGroup>
+                </AgentDisclosure>
+            </div>
+            {complete && history.length === 0 && <p className="text-sm leading-6 text-muted-foreground">用时 {duration}</p>}
+            {answers.length > 0 && (
+                <div data-slot="chat-final-answer" className="w-full space-y-4">
+                    {answers.map((message) => (
+                        <ChatMessageRow key={message.id} message={message} actionBlock={actionBlock} />
+                    ))}
+                </div>
+            )}
         </>
-    )
+    );
+}
+
+/** Displays the current state on every update, including unfinished content blocks. */
+export function ChatWindow({ state }: { state: ChatState }) {
+    const exchanges: { messages: ChatMessage[]; run?: ChatRun }[] = [];
+    const runsByNewest = [...state.runs].reverse();
+    for (const [index, message] of state.messages.entries()) {
+        const run = runsByNewest.find((run) => run.startMessage <= index);
+        if (message.role === 'user' || exchanges.length === 0 || run !== exchanges.at(-1)?.run) exchanges.push({ messages: [], run });
+        exchanges[exchanges.length - 1].messages.push(message);
+    }
+    const pendingRun = state.runs.at(-1);
+    if (pendingRun?.status === 'running' && !exchanges.some((exchange) => exchange.run === pendingRun)) {
+        exchanges.push({ messages: [], run: pendingRun });
+    }
+    return (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <MessageScroller
+                busy={state.status === 'running'}
+                navigation="rail"
+                railSide="left"
+                navigationSelector='[data-slot="chat-exchange"]'
+                navigationAlign="start"
+                className="min-h-0 flex-1 overflow-hidden"
+                contentClassName="mx-auto w-full max-w-3xl p-4">
+                <MessageGroup spacing="default">
+                    {exchanges.map(({ messages, run }) => (
+                        <div
+                            key={run ? `run:${run.startMessage}:${run.startedAt}` : messages[0].id}
+                            data-slot="chat-exchange"
+                            data-navigation-label={messages[0]?.role === 'user' ? textOf(messages[0]) : 'Agent'}
+                            data-navigation-description={
+                                [...messages]
+                                    .reverse()
+                                    .filter((message) => message.role === 'assistant')
+                                    .map(textOf)
+                                    .find(Boolean) ?? ''
+                            }>
+                            <MessageGroup spacing="compact" className="gap-1">
+                                <ChatRunContent messages={messages} run={run} activity={state.activity} />
+                            </MessageGroup>
+                        </div>
+                    ))}
+                </MessageGroup>
+                {state.error && (
+                    <p role="alert" className="mt-3 text-sm text-destructive">
+                        {state.error}
+                    </p>
+                )}
+                {state.status === 'cancelled' && (
+                    <p role="status" className="mt-3 text-sm text-muted-foreground">
+                        已停止
+                    </p>
+                )}
+            </MessageScroller>
+        </div>
+    );
 }

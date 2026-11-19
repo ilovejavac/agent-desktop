@@ -1,3 +1,5 @@
+@import 'katex/dist/katex.min.css';
+
 :root {
     font-family: 'Helvetica', sans-serif;
     font-synthesis: none;
@@ -6,21 +8,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
 
-    /* 侧栏本身不带背景，选出来的是 AppLayout 外层 bg-gray-100，这里把它记成 token，
-       换底色时 --nav-highlight 会自动跟着变。 */
-    --nav-surface: #f3f4f6;
-    /* 导航「选中 / 划过」高亮。
-
-       它必须是**实色**，不能用 5% 半透明黑：
-       - 半透明的移动高亮滑到选中行上，两块 5% 会叠成 ~10%，也就是「划过选中项变暗」；
-       - 而把高亮藏起来、或让选中行把底色让出去，又会让高亮「在滑过去途中突然消失」；
-       - 改成实色、且选中底色与移动高亮共用这一个 token，两边颜色完全相同：
-         滑过去看得见，落地时又完全重合，既不叠深也不用隐藏。
-
-       用 in srgb 而不是 in oklab：要和「5% 半透明黑叠在底色上」的结果完全相等
-       （实测都是 rgb(231,232,234)）。同样写 5%，oklab 是非线性感知空间，会算出更深的 227。
-       改 --nav-surface 时要一起确认这个色还成立。 */
-    --nav-highlight: color-mix(in srgb, #000 5%, var(--nav-surface));
+    /* 选中项与移动高亮共用实色，重叠时不会变深。 */
+    --nav-highlight: #EFEFF0;
 }
 
 * {
@@ -158,9 +147,6 @@ body {
     --agent-code-light: oklch(0.26 0 0);
     --agent-code-dark: oklch(0.145 0 0);
 
-    /* 导航高亮那条规则跟着底色走（见上面的说明）：暗色下用 5% 白。 */
-    --nav-surface: oklch(0.205 0 0);
-    --nav-highlight: color-mix(in srgb, #fff 5%, var(--nav-surface));
 }
 
 /* marquee 组件的 @keyframes 由 UnoCSS 生成（见 uno.theme.ts 的 theme.animation.keyframes），

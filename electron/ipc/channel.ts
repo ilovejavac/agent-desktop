@@ -22,22 +22,22 @@
  */
 
 /** 分组名（= service/ 下的文件名去掉 .main.ts / .worker.ts / .events.ts） */
-export const MODULE_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
+export const MODULE_NAME_PATTERN = /^[a-z][A-Za-z0-9-]*$/;
 
 /** 方法名 / 事件名（= 对象或类型的键） */
 export const METHOD_NAME_PATTERN = /^[A-Za-z_$][\w$]*$/;
 
-export const CHANNEL_KINDS = ["ipc", "events"] as const;
+export const CHANNEL_KINDS = ['ipc', 'events'] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 /** 命令通道：渲染层 invoke → 主进程 handle */
-export const IPC_CHANNEL_PATTERN = /^[a-z][a-z0-9-]*:[A-Za-z_$][\w$]*:ipc$/;
+export const IPC_CHANNEL_PATTERN = /^[a-z][A-Za-z0-9-]*:[A-Za-z_$][\w$]*:ipc$/;
 
 /** 事件通道：主进程 emit → 渲染层 on */
-export const EVENT_CHANNEL_PATTERN = /^[a-z][a-z0-9-]*:[A-Za-z_$][\w$]*:events$/;
+export const EVENT_CHANNEL_PATTERN = /^[a-z][A-Za-z0-9-]*:[A-Za-z_$][\w$]*:events$/;
 
 /** 任意一种（排错/日志用） */
-export const CHANNEL_PATTERN = /^[a-z][a-z0-9-]*:[A-Za-z_$][\w$]*:(ipc|events)$/;
+export const CHANNEL_PATTERN = /^[a-z][A-Za-z0-9-]*:[A-Za-z_$][\w$]*:(ipc|events)$/;
 
 export function channelOf(group: string, name: string, kind: ChannelKind): string {
     return `${group}:${name}:${kind}`;

@@ -33,21 +33,21 @@
  * 不做的改写：颜色类名（bg-primary 等）依赖 uno.theme.ts + src/app/global.css 的 token，
  * 那两处才是「Tailwind 语义色在 UnoCSS 下能不能出 CSS」的关键。
  */
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
-import { dirname, posix } from "node:path";
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { dirname, posix } from 'node:path';
 
-const REGISTRY_URL = "https://beui.dev/r/registry.json";
+const REGISTRY_URL = 'https://beui.dev/r/registry.json';
 const ITEM_URL = (name: string) => `https://beui.dev/r/${name}.json`;
-const MANIFEST_PATH = "scripts/beui/manifest.json";
-const OVERRIDES_PATH = "scripts/beui/local-overrides.json";
+const MANIFEST_PATH = 'scripts/beui/manifest.json';
+const OVERRIDES_PATH = 'scripts/beui/local-overrides.json';
 
 const ROOT_MAP: Array<[string, string]> = [
-    ["components/motion/", "src/shared/ui/motion/"],
-    ["components/agents/", "src/shared/ui/agents/"],
-    ["components/charts/", "src/shared/ui/charts/"],
-    ["lib/", "src/lib/"],
+    ['components/motion/', 'src/shared/ui/motion/'],
+    ['components/agents/', 'src/shared/ui/agents/'],
+    ['components/charts/', 'src/shared/ui/charts/'],
+    ['lib/', 'src/lib/'],
 ];
 
 /**
@@ -57,59 +57,57 @@ const ROOT_MAP: Array<[string, string]> = [
  */
 const CORE_ITEMS = [
     // AI / agent
-    "message",
-    "message-bubble",
-    "streaming-response",
-    "prompt-input",
-    "agent-activity",
-    "agent-progress",
-    "reasoning-text",
-    "thinking-shimmer",
-    "todo-list",
-    "tool-result",
-    "tool-approval",
-    "approval-card",
-    "citations",
-    "code-block",
-    "file-diff",
-    "image-generation",
-    "ai-sidebar",
-    "command-palette",
-    "notification-stack",
-    "dynamic-island",
+    'message',
+    'message-bubble',
+    'streaming-response',
+    'prompt-input',
+    'agent-activity',
+    'agent-progress',
+    'reasoning-text',
+    'thinking-shimmer',
+    'todo-list',
+    'tool-result',
+    'tool-approval',
+    'approval-card',
+    'citations',
+    'code-block',
+    'file-diff',
+    'image-generation',
+    'ai-sidebar',
+    'command-palette',
+    'notification-stack',
+    'dynamic-island',
     // 通用基础件
-    "button-base",
-    "button-stateful",
-    "animated-badge",
-    "loader",
-    "tooltip",
-    "popover",
-    "select",
-    "tabs",
-    "switch",
-    "checkbox",
-    "input",
-    "drawer",
-    "bottom-sheet",
-    "dock",
-    "marquee",
-    "animated-number",
-    "text-shimmer",
-    "bouncy-accordion",
-    "table",
-    "shared-layout-bg",
+    'button-base',
+    'button-stateful',
+    'animated-badge',
+    'loader',
+    'tooltip',
+    'popover',
+    'select',
+    'tabs',
+    'switch',
+    'checkbox',
+    'input',
+    'drawer',
+    'bottom-sheet',
+    'dock',
+    'marquee',
+    'animated-number',
+    'text-shimmer',
+    'bouncy-accordion',
+    'table',
+    'shared-layout-bg',
 ];
 
 /** 把 import 说明符解析成 registry 路径（resolved 为「这个文件在不在」的判定）。 */
 function resolveImport(spec: string, fromPath: string, has: (path: string) => boolean): string | undefined {
-    const bases = spec.startsWith("@/")
-        ? [spec.slice(2)]
-        : [posix.normalize(posix.join(posix.dirname(fromPath), spec))];
+    const bases = spec.startsWith('@/') ? [spec.slice(2)] : [posix.normalize(posix.join(posix.dirname(fromPath), spec))];
     for (const base of bases) {
-        for (const ext of [".tsx", ".ts"]) {
+        for (const ext of ['.tsx', '.ts']) {
             if (has(base + ext)) return base + ext;
         }
-        for (const ext of [".tsx", ".ts"]) {
+        for (const ext of ['.tsx', '.ts']) {
             if (has(`${base}/index${ext}`)) return `${base}/index${ext}`;
         }
     }
@@ -121,7 +119,7 @@ function importSpecifiers(content: string): string[] {
     const out: string[] = [];
     for (const match of content.matchAll(/(?:from\s+|import\(\s*)["']([^"']+)["']/g)) {
         const spec = match[1];
-        if (spec.startsWith("@/") || spec.startsWith(".")) out.push(spec);
+        if (spec.startsWith('@/') || spec.startsWith('.')) out.push(spec);
     }
     return out;
 }
@@ -162,24 +160,24 @@ const flagValue = (name: string) => {
 };
 
 const opts = {
-    list: hasFlag("list"),
-    check: hasFlag("check"),
-    force: hasFlag("force"),
-    all: hasFlag("all"),
-    only: splitList(flagValue("only")),
-    add: splitList(flagValue("add")),
+    list: hasFlag('list'),
+    check: hasFlag('check'),
+    force: hasFlag('force'),
+    all: hasFlag('all'),
+    only: splitList(flagValue('only')),
+    add: splitList(flagValue('add')),
 };
 
 function splitList(value: string | undefined): string[] {
-    return (value ?? "")
-        .split(",")
+    return (value ?? '')
+        .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
 }
 
 // ---------------------------------------------------------------- 工具
 
-const sha = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+const sha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 function mapPath(registryPath: string): string | undefined {
     for (const [from, to] of ROOT_MAP) {
@@ -219,7 +217,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 async function readJson<T>(path: string, fallback: T): Promise<T> {
     if (!existsSync(path)) return fallback;
     try {
-        return JSON.parse(await readFile(path, "utf8")) as T;
+        return JSON.parse(await readFile(path, 'utf8')) as T;
     } catch (error) {
         console.warn(`! ${path} 解析失败，按默认值处理：${String(error)}`);
         return fallback;
@@ -229,7 +227,7 @@ async function readJson<T>(path: string, fallback: T): Promise<T> {
 /** 删空目录：从文件所在目录往上走，遇到非空（或已不存在）就停。只清到 src/scripts 一层。 */
 async function pruneEmptyDirs(dir: string): Promise<void> {
     let current = dir;
-    while (current && current !== "." && current !== "src" && current !== "scripts") {
+    while (current && current !== '.' && current !== 'src' && current !== 'scripts') {
         try {
             await rmdir(current);
         } catch {
@@ -244,7 +242,11 @@ async function pruneEmptyDirs(dir: string): Promise<void> {
 async function fetchAllItemContents(items: RegistryItem[]): Promise<Map<string, FetchedItem>> {
     const fetched = await mapLimit(items, 8, async (item) => {
         const raw = await getJson<RegistryItem>(ITEM_URL(item.name));
-        return { ...raw, sha256: sha(JSON.stringify(raw)), files: (raw.files ?? []).map((f) => ({ ...f, content: f.content ?? "" })) } as FetchedItem;
+        return {
+            ...raw,
+            sha256: sha(JSON.stringify(raw)),
+            files: (raw.files ?? []).map((f) => ({ ...f, content: f.content ?? '' })),
+        } as FetchedItem;
     });
     return new Map(fetched.map((item) => [item.name, item]));
 }
@@ -257,9 +259,9 @@ function pickFileContents(items: FetchedItem[]): Map<string, { content: string; 
     const chosen = new Map<string, { content: string; from: string }>();
     const normalize = (c: string) =>
         c
-            .split("\n")
-            .filter((line) => !line.trim().startsWith("// beui.dev/"))
-            .join("\n")
+            .split('\n')
+            .filter((line) => !line.trim().startsWith('// beui.dev/'))
+            .join('\n')
             .trim();
 
     for (const item of items) {
@@ -272,8 +274,11 @@ function pickFileContents(items: FetchedItem[]): Map<string, { content: string; 
             if (normalize(current.content) !== normalize(file.content)) {
                 throw new Error(`上游同名文件内容冲突：${file.path}（${current.from} vs ${item.name}）`);
             }
-            const stem = file.path.split("/").pop()!.replace(/\.tsx?$/, "");
-            const parent = file.path.split("/").slice(-2)[0];
+            const stem = file.path
+                .split('/')
+                .pop()!
+                .replace(/\.tsx?$/, '');
+            const parent = file.path.split('/').slice(-2)[0];
             const isOwner = (name: string) => name === stem || name === parent;
             const better =
                 isOwner(item.name) && !isOwner(current.from)
@@ -290,25 +295,23 @@ function pickFileContents(items: FetchedItem[]): Map<string, { content: string; 
 
 const DEVIATION_DOC = [
     '去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）',
-    "import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**",
-    "Tailwind v4 变量简写 x-(--v) 改写为 x-[--v]（presetWind4 不认简写，实测）",
-    "-skew-x-N / -skew-y-N 改写为 skew-x--N / skew-y--N（presetWind4 的负值写法不同，实测）",
-    "去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，" +
-        "留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）",
+    'import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**',
+    'Tailwind v4 变量简写 x-(--v) 改写为 x-[--v]（presetWind4 不认简写，实测）',
+    '-skew-x-N / -skew-y-N 改写为 skew-x--N / skew-y--N（presetWind4 的负值写法不同，实测）',
+    '去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，' +
+        '留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）',
 ];
 
 /**
  * 生成的 provenance 只依赖 registry 元数据与文件路径，**不依赖本次装了哪些 item**，
  * 否则同一份文件在不同安装集合下会生成不同内容，--check 就会把没动过的文件报成「本地已改动」。
  */
-function provenanceFor(
-    registryPath: string,
-    allItems: RegistryItem[],
-): string {
-    const stem = registryPath.split("/").pop()!.replace(/\.tsx?$/, "");
-    const owner = allItems.find(
-        (item) => item.name === stem && item.files.some((file) => file.path === registryPath),
-    );
+function provenanceFor(registryPath: string, allItems: RegistryItem[]): string {
+    const stem = registryPath
+        .split('/')
+        .pop()!
+        .replace(/\.tsx?$/, '');
+    const owner = allItems.find((item) => item.name === stem && item.files.some((file) => file.path === registryPath));
     if (owner) return `${owner.name} · ${ITEM_URL(owner.name)}`;
     return `registry:${registryPath} · ${REGISTRY_URL}`;
 }
@@ -327,52 +330,47 @@ function transform(
     const applied = new Set<string>();
 
     // 1. "use client" 与上游首行的 beui.dev 注释（后者会破坏生成确定性，见 DEVIATION_DOC）
-    const kept = content.split("\n").filter((line) => {
+    const kept = content.split('\n').filter((line) => {
         if (/^\s*["']use client["'];?\s*$/.test(line)) {
             applied.add(DEVIATION_DOC[0]);
             return false;
         }
-        if (line.trim().startsWith("// beui.dev/")) {
+        if (line.trim().startsWith('// beui.dev/')) {
             applied.add(DEVIATION_DOC[4]);
             return false;
         }
         return true;
     });
-    const stripped = kept.join("\n");
+    const stripped = kept.join('\n');
 
     // 2. import 说明符
-    let rewritten = stripped.replace(
-        /(from\s+|import\(\s*)(["'])([^"']+)\2/g,
-        (whole, prefix: string, quote: string, spec: string) => {
-            if (!spec.startsWith("@/") && !spec.startsWith(".")) return whole;
-            const resolved =
-                spec === "@/lib/utils" ? "lib/utils" : resolveImport(spec, registryPath, (p) => fileMap.has(p));
-            if (!resolved) throw new Error(`无法解析 import：${spec}（来自 ${registryPath}）`);
-            const target =
-                resolved === "lib/utils" ? "@/lib/utils.ts" : mapPath(resolved)!.replace(/^src\//, "@/");
-            applied.add(DEVIATION_DOC[1]);
-            return `${prefix}${quote}${target}${quote}`;
-        },
-    );
+    let rewritten = stripped.replace(/(from\s+|import\(\s*)(["'])([^"']+)\2/g, (whole, prefix: string, quote: string, spec: string) => {
+        if (!spec.startsWith('@/') && !spec.startsWith('.')) return whole;
+        const resolved = spec === '@/lib/utils' ? 'lib/utils' : resolveImport(spec, registryPath, (p) => fileMap.has(p));
+        if (!resolved) throw new Error(`无法解析 import：${spec}（来自 ${registryPath}）`);
+        const target = resolved === 'lib/utils' ? '@/lib/utils.ts' : mapPath(resolved)!.replace(/^src\//, '@/');
+        applied.add(DEVIATION_DOC[1]);
+        return `${prefix}${quote}${target}${quote}`;
+    });
 
     // 3. Tailwind v4 的 `x-(--v)` 简写
     const before3 = rewritten;
-    rewritten = rewritten.replace(/([a-z][a-z0-9-]*-)\((--[A-Za-z0-9_-]+)\)/g, "$1[--$2]");
+    rewritten = rewritten.replace(/([a-z][a-z0-9-]*-)\((--[A-Za-z0-9_-]+)\)/g, '$1[--$2]');
     if (rewritten !== before3) applied.add(DEVIATION_DOC[2]);
 
     // 4. 负值 skew
     const before4 = rewritten;
-    rewritten = rewritten.replace(/(?<![\w-])-skew-([xy])-(\d+)/g, "skew-$1--$2");
+    rewritten = rewritten.replace(/(?<![\w-])-skew-([xy])-(\d+)/g, 'skew-$1--$2');
     if (rewritten !== before4) applied.add(DEVIATION_DOC[3]);
 
     const header = [
         `// beUI registry · ${provenance}`,
-        "// 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。",
-        ...(applied.size ? ["// 相对上游的改写：", ...DEVIATION_DOC.filter((d) => applied.has(d)).map((d) => `//   - ${d}`)] : []),
-        "",
-    ].join("\n");
+        '// 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。',
+        ...(applied.size ? ['// 相对上游的改写：', ...DEVIATION_DOC.filter((d) => applied.has(d)).map((d) => `//   - ${d}`)] : []),
+        '',
+    ].join('\n');
 
-    return { content: `${header}${rewritten.replace(/^\n+/, "")}`, applied: [...applied] };
+    return { content: `${header}${rewritten.replace(/^\n+/, '')}`, applied: [...applied] };
 }
 
 // ---------------------------------------------------------------- 主流程
@@ -402,11 +400,14 @@ async function fetchWithClosure(allItems: RegistryItem[], wanted: string[]): Pro
      *   - 都不匹配时取文件数最少的那个，避免为一个文件拖进整个 chat-app。
      */
     const ownerFor = (target: string): string[] => {
-        if (target.startsWith("lib/")) return [];
+        if (target.startsWith('lib/')) return [];
         const candidates = pathOwners.get(target) ?? [];
         if (candidates.length <= 1) return candidates;
-        const stem = target.split("/").pop()!.replace(/\.tsx?$/, "");
-        const parent = target.split("/").slice(-2)[0];
+        const stem = target
+            .split('/')
+            .pop()!
+            .replace(/\.tsx?$/, '');
+        const parent = target.split('/').slice(-2)[0];
         const named = candidates.filter((name) => name === stem || name === parent);
         if (named.length) return named;
         return [...candidates]
@@ -446,7 +447,7 @@ async function main() {
 
     if (opts.list) {
         for (const item of allItems) {
-            const group = item.files[0]?.path.split("/")[1] ?? "?";
+            const group = item.files[0]?.path.split('/')[1] ?? '?';
             console.log(`${item.name.padEnd(26)} [${group.padEnd(7)}] ${item.title}`);
         }
         console.log(`\n共 ${allItems.length} 个 item（${REGISTRY_URL}）`);
@@ -456,11 +457,9 @@ async function main() {
     const overrides = await readJson<Record<string, string>>(OVERRIDES_PATH, {});
     const manifest = await readJson<Manifest>(MANIFEST_PATH, { registry: REGISTRY_URL, items: {} });
 
-    const wanted = opts.all
-        ? allItems.map((i) => i.name)
-        : [...new Set([...(opts.only.length ? opts.only : CORE_ITEMS), ...opts.add])];
+    const wanted = opts.all ? allItems.map((i) => i.name) : [...new Set([...(opts.only.length ? opts.only : CORE_ITEMS), ...opts.add])];
     const missing = wanted.filter((name) => !allItems.some((i) => i.name === name));
-    if (missing.length) throw new Error(`registry 里没有这些 slug：${missing.join(", ")}`);
+    if (missing.length) throw new Error(`registry 里没有这些 slug：${missing.join(', ')}`);
 
     // 依赖闭包：item 之间互相 import（message → message-bubble/message-scroller/…），
     // 手动维护那是自找麻烦，这里按 import 递归拉齐。
@@ -517,10 +516,12 @@ async function main() {
                     dirty++;
                     continue;
                 }
-                const onDisk = sha(await readFile(file.repoPath, "utf8"));
+                const onDisk = sha(await readFile(file.repoPath, 'utf8'));
                 if (onDisk !== file.sha256) {
                     const isOverride = Boolean(overrides[file.repoPath]);
-                    console.log(`${isOverride ? "•" : "✗"} 本地已改动：${file.repoPath}${isOverride ? "（在 local-overrides.json 里，属预期）" : ""}`);
+                    console.log(
+                        `${isOverride ? '•' : '✗'} 本地已改动：${file.repoPath}${isOverride ? '（在 local-overrides.json 里，属预期）' : ''}`,
+                    );
                     if (!isOverride) dirty++;
                 }
             }
@@ -532,7 +533,7 @@ async function main() {
     // 写入（先比对，只在内容真的不同时落盘，避免无谓的 diff 噪音）
     const written: string[] = [];
     for (const { repoPath, content } of planned.values()) {
-        const current = existsSync(repoPath) ? await readFile(repoPath, "utf8") : undefined;
+        const current = existsSync(repoPath) ? await readFile(repoPath, 'utf8') : undefined;
         if (current === content) continue;
         if (current !== undefined && !opts.force) {
             const previous = Object.values(manifest.items)
@@ -557,7 +558,7 @@ async function main() {
         for (const file of entry.files) {
             if (keptPaths.has(file.repoPath) || overrides[file.repoPath]) continue;
             if (!existsSync(file.repoPath)) continue;
-            const onDisk = sha(await readFile(file.repoPath, "utf8"));
+            const onDisk = sha(await readFile(file.repoPath, 'utf8'));
             if (onDisk !== file.sha256 && !opts.force) {
                 console.log(`! 保留（本地改过，未随 item 删除）：${file.repoPath}`);
                 continue;
@@ -570,7 +571,7 @@ async function main() {
     for (const file of removed) await pruneEmptyDirs(dirname(file));
 
     for (const [name, record] of perItem) {
-        manifest.items[name] = { upstreamSha256: allFetched.get(name)?.sha256 ?? "", files: record };
+        manifest.items[name] = { upstreamSha256: allFetched.get(name)?.sha256 ?? '', files: record };
     }
     manifest.items = Object.fromEntries(Object.entries(manifest.items).sort(([a], [b]) => a.localeCompare(b)));
     await mkdir(dirname(MANIFEST_PATH), { recursive: true });
@@ -579,8 +580,8 @@ async function main() {
     console.log(
         `\n已处理 ${fetched.size} 个 item（含依赖闭包）：新写/更新 ${written.length} 个文件，删除 ${removed.length} 个文件，清单共 ${Object.keys(manifest.items).length} 个 item。`,
     );
-    if (written.length) console.log(written.map((p) => `  + ${p}`).join("\n"));
-    if (removed.length) console.log(removed.map((p) => `  - ${p}`).join("\n"));
+    if (written.length) console.log(written.map((p) => `  + ${p}`).join('\n'));
+    if (removed.length) console.log(removed.map((p) => `  - ${p}`).join('\n'));
 }
 
 await main();

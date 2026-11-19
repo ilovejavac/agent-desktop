@@ -1,6 +1,6 @@
-import {useTranslation} from "react-i18next";
-import {NavList, NavSlot} from "@/widgets/app-layout";
-import type {NavItem} from "@/widgets/app-layout";
+import { useTranslation } from 'react-i18next';
+import type { NavItem } from '@/widgets/app-layout';
+import { NavList, NavSlot } from '@/widgets/app-layout';
 
 /**
  * 图书馆分区的布局（src/pages/extension.tsx）。
@@ -14,12 +14,11 @@ import type {NavItem} from "@/widgets/app-layout";
  * header 不在这里 —— 每个页面自己的 header 由页面自己在 <Outlet /> 里渲染。
  */
 export default function LibraryView() {
-    const {t} = useTranslation();
+    const { t } = useTranslation();
     const sectionNavItems: NavItem[] = [
-        {to: "/extension", label: t("extension.library"), icon: "i-hugeicons-archive-01"},
-        {to: "/extension/plugins", label: t("extension.plugins"), icon: "i-hugeicons-plug-socket"},
-        {to: "/extension/skills", label: t("extension.skills"), icon: "i-hugeicons-wrench-01"},
-        {to: "/extension/connects", label: t("extension.connects"), icon: "i-hugeicons-flow-connection"},
+        { to: '/extension', label: t('extension.library'), icon: 'i-hugeicons-archive-01' },
+        { to: '/extension/skills', label: t('extension.skills'), icon: 'i-hugeicons-wrench-01' },
+        { to: '/extension/plugins', label: t('extension.plugins'), icon: 'i-hugeicons-plug-socket' },
     ];
 
     return (
@@ -28,11 +27,11 @@ export default function LibraryView() {
                 {/* 放什么完全由这个文件决定：链接、搜索框、分组、折叠都可以。
                     用 <NavList /> 的话，整组共享一块跟着鼠标走的高亮底色 */}
                 <nav>
-                    <NavList items={sectionNavItems} variant="sub" className="gap-2"/>
+                    <NavList items={sectionNavItems} variant="sub" className="gap-2" />
                 </nav>
             </NavSlot>
 
-            <Outlet/>
+            <Outlet />
         </>
     );
 }

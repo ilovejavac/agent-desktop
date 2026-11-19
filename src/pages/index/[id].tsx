@@ -1,7 +1,7 @@
-import {ChatView} from "@/shared/ui/chat";
+import { ChatView } from '@/shared/ui/chat';
 
 export default function ChatDetailPage() {
-    const {id} = useParams<"id">();
+    const { id } = useParams<'id'>();
 
-    return <ChatView session={id}/>
+    return <ChatView session={id} />;
 }

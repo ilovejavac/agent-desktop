@@ -1,6 +1,3 @@
-
-export default function LoginView () {
-    return (
-        <div>login</div>
-    )
+export default function LoginView() {
+    return <div>login</div>;
 }

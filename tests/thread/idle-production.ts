@@ -4,8 +4,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Scheduler } from '../../electron/thread/pool.ts';
 
 // Intentionally separate from fast unit tests: real production 60s wall-clock retention.
-const a = new Scheduler(() => new Worker(new URL('./worker.cjs', import.meta.url)), () => {});
-const b = new Scheduler(() => new Worker(new URL('./worker.cjs', import.meta.url)), () => {});
+const a = new Scheduler(
+    () => new Worker(new URL('./worker.cjs', import.meta.url)),
+    () => {},
+);
+const b = new Scheduler(
+    () => new Worker(new URL('./worker.cjs', import.meta.url)),
+    () => {},
+);
 const started = Date.now();
 try {
     await Promise.all([a.initialize(), b.initialize()]);
@@ -22,4 +28,6 @@ try {
     assert.deepEqual(retired.b, { workers: 1, active: 0, queued: 0 });
     assert.equal(await busy, 'I/O completed');
     console.log('PRODUCTION_IDLE_PASS', JSON.stringify({ elapsedMs: Date.now() - started, retired }));
-} finally { await Promise.all([a.shutdown(), b.shutdown()]); }
+} finally {
+    await Promise.all([a.shutdown(), b.shutdown()]);
+}

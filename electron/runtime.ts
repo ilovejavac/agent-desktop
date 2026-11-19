@@ -1,5 +1,5 @@
-import process from "node:process";
-import { shell } from "electron";
+import process from 'node:process';
+import { shell } from 'electron';
 
 /**
  * 主进程运行时里到处都要用的东西。
@@ -10,12 +10,12 @@ import { shell } from "electron";
  */
 
 /** dev（`bun run dev:electron`）由 scripts/electron/dev.ts 注入；打包后为空 */
-export const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? "";
+export const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? '';
 
 export const isDev = devServerUrl.length > 0;
 
 /** 只有这些协议允许交给系统浏览器，其它一律拒绝（防止 file:// / custom scheme 被外链利用） */
-const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
 export async function openExternal(rawUrl: string): Promise<boolean> {
     let url: URL;

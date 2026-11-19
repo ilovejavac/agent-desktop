@@ -1,5 +1,6 @@
 import { emit } from '~/electron/service.ts';
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let completed = 0;
 export default {
     start(count: number, interval: number) {
@@ -11,8 +12,10 @@ export default {
             }
             completed++;
             emit.stream.done(count);
-        })().catch(error => emit.stream.failed(String(error)));
+        })().catch((error) => emit.stream.failed(String(error)));
         return 'started';
     },
-    status() { return completed; },
+    status() {
+        return completed;
+    },
 };

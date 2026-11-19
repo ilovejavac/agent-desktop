@@ -1,4 +1,5 @@
 import type { IpcEvents } from '~/service.generated.ts';
+
 export { task } from './thread/contract.ts';
 
 /** Business import. The build resolves this module to main/worker transport by file suffix. */

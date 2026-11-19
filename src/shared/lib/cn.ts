@@ -37,41 +37,33 @@
  */
 
 /** 可接受的输入形态，与 clsx 对齐 —— 以后想换 clsx / tailwind-merge 不用改调用点。 */
-export type ClassValue =
-  | string
-  | number
-  | bigint
-  | false
-  | null
-  | undefined
-  | readonly ClassValue[]
-  | Readonly<Record<string, unknown>>;
+export type ClassValue = string | number | bigint | false | null | undefined | readonly ClassValue[] | Readonly<Record<string, unknown>>;
 
 function flatten(value: ClassValue, out: string[]): void {
-  // 顺手挡掉 "" / 0 / false / null / undefined
-  if (!value) return;
+    // 顺手挡掉 "" / 0 / false / null / undefined
+    if (!value) return;
 
-  if (typeof value === "string") {
-    out.push(value);
-    return;
-  }
+    if (typeof value === 'string') {
+        out.push(value);
+        return;
+    }
 
-  if (typeof value === "number" || typeof value === "bigint") {
-    out.push(String(value));
-    return;
-  }
+    if (typeof value === 'number' || typeof value === 'bigint') {
+        out.push(String(value));
+        return;
+    }
 
-  if (Array.isArray(value)) {
-    for (const item of value as readonly ClassValue[]) flatten(item, out);
-    return;
-  }
+    if (Array.isArray(value)) {
+        for (const item of value as readonly ClassValue[]) flatten(item, out);
+        return;
+    }
 
-  // 走到这里只可能是对象形式：{ "bg-red-500": isActive }
-  // （TS 的 Array.isArray 不会把 readonly ClassValue[] 从否定分支里摘掉，所以显式收窄）
-  const record = value as Readonly<Record<string, unknown>>;
-  for (const [key, enabled] of Object.entries(record)) {
-    if (enabled) out.push(key);
-  }
+    // 走到这里只可能是对象形式：{ "bg-red-500": isActive }
+    // （TS 的 Array.isArray 不会把 readonly ClassValue[] 从否定分支里摘掉，所以显式收窄）
+    const record = value as Readonly<Record<string, unknown>>;
+    for (const [key, enabled] of Object.entries(record)) {
+        if (enabled) out.push(key);
+    }
 }
 
 /**
@@ -79,22 +71,22 @@ function flatten(value: ClassValue, out: string[]): void {
  * 返回已去重的空格分隔字符串，非字符串入参请勿传 `true`。
  */
 export function cn(...inputs: ClassValue[]): string {
-  const parts: string[] = [];
-  for (const input of inputs) flatten(input, parts);
+    const parts: string[] = [];
+    for (const input of inputs) flatten(input, parts);
 
-  // token 级去重：保留首次出现的位置（Set 保序）。
-  // 对 UnoCSS 无副作用 —— 它本来就在生成期去重，且 CSS 输出顺序与书写顺序无关，
-  // 这里只是让 DOM 上的 class 属性干净一点。
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of parts) {
-    for (const token of part.split(/\s+/)) {
-      if (token && !seen.has(token)) {
-        seen.add(token);
-        out.push(token);
-      }
+    // token 级去重：保留首次出现的位置（Set 保序）。
+    // 对 UnoCSS 无副作用 —— 它本来就在生成期去重，且 CSS 输出顺序与书写顺序无关，
+    // 这里只是让 DOM 上的 class 属性干净一点。
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const part of parts) {
+        for (const token of part.split(/\s+/)) {
+            if (token && !seen.has(token)) {
+                seen.add(token);
+                out.push(token);
+            }
+        }
     }
-  }
 
-  return out.join(" ");
+    return out.join(' ');
 }

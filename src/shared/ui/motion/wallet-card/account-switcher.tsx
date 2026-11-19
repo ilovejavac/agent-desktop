@@ -1,0 +1,175 @@
+// beUI registry · registry:components/motion/wallet-card/account-switcher.tsx · https://beui.dev/r/registry.json
+// 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
+// 相对上游的改写：
+//   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
+//   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
+import { Check, ChevronDown } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useDismiss } from '@/lib/hooks/use-dismiss.ts';
+import { useMessages } from '@/lib/i18n.tsx';
+import { cn } from '@/lib/utils.ts';
+import { AccountAvatar } from '@/shared/ui/motion/wallet-card/account-avatar.tsx';
+import { HEAD, ITEM, LIST, MORPH } from '@/shared/ui/motion/wallet-card/constants.ts';
+import { CopyButton } from '@/shared/ui/motion/wallet-card/copy-button.tsx';
+import { type WalletCardMessages, walletCardMessages } from '@/shared/ui/motion/wallet-card/messages.ts';
+import type { WalletAccount } from '@/shared/ui/motion/wallet-card/types.ts';
+import { truncateAddress } from '@/shared/ui/motion/wallet-card/utils.ts';
+
+/**
+ * Account switcher whose trigger morphs into a panel that grows rightward to
+ * full width (covering the header icons) and downward at the same time, via a
+ * shared layoutId. Self-contained — not the generic MorphSelect.
+ */
+export function AccountSwitcher({
+    accounts,
+    activeAccount,
+    onSelect,
+    labels,
+}: {
+    accounts: WalletAccount[];
+    activeAccount: WalletAccount | undefined;
+    onSelect: (id: string) => void;
+    labels?: Partial<WalletCardMessages>;
+}) {
+    const t = useMessages('walletCard', walletCardMessages, labels);
+    const reduce = useReducedMotion() ?? false;
+    const layoutId = `${useId()}-account`;
+    const rootRef = useRef<HTMLDivElement>(null);
+    const [open, setOpen] = useState(false);
+    // Hover only arms after the morph settles — otherwise the panel expands under
+    // the cursor and flashes a phantom hover bg on whatever item it lands on.
+    const [armed, setArmed] = useState(false);
+    const close = useCallback(() => setOpen(false), []);
+
+    useDismiss(open, close, rootRef);
+
+    useEffect(() => {
+        if (!open) {
+            setArmed(false);
+            return;
+        }
+        const t = window.setTimeout(() => setArmed(true), reduce ? 0 : 280);
+        return () => window.clearTimeout(t);
+    }, [open, reduce]);
+
+    const morph = reduce ? { duration: 0 } : MORPH;
+    const sizerAccount = activeAccount ?? accounts[0];
+
+    return (
+        // static (not relative) so the absolute trigger + panel anchor to the
+        // header row and can span its full width, covering the icons.
+        <div ref={rootRef} className="min-w-0">
+            {/* in-flow sizer: reserves the widest possible trigger footprint (every
+          account name stacked in one grid cell) so the header row width never
+          changes — neither when the trigger leaves the flow nor when a shorter
+          account name is selected. */}
+            <div aria-hidden className={cn(HEAD, 'pointer-events-none opacity-0')}>
+                {sizerAccount ? <AccountAvatar account={sizerAccount} /> : null}
+                <span className="grid">
+                    {accounts.map((account) => (
+                        <span key={account.id} className="col-start-1 row-start-1 whitespace-nowrap text-sm font-medium">
+                            {account.name}
+                        </span>
+                    ))}
+                </span>
+                <ChevronDown className="h-4 w-4" />
+            </div>
+
+            <AnimatePresence initial={false} mode="popLayout">
+                {open ? null : (
+                    <motion.button
+                        key="trigger"
+                        layoutId={layoutId}
+                        type="button"
+                        aria-haspopup="listbox"
+                        aria-expanded={false}
+                        onClick={() => setOpen(true)}
+                        transition={morph}
+                        style={{ borderRadius: 16 }}
+                        className={cn(
+                            HEAD,
+                            // shifted left by the padding so the avatar sits flush with the
+                            // card content edge (aligned with the balance + buttons below).
+                            'absolute top-0 -left-2 z-20 max-w-full outline-none transition-colors hover:bg-muted/60',
+                        )}>
+                        {activeAccount ? (
+                            <>
+                                <AccountAvatar account={activeAccount} />
+                                <motion.span layout="position" className="truncate text-sm font-medium text-foreground">
+                                    {activeAccount.name}
+                                </motion.span>
+                                <motion.span layout="position" className="text-muted-foreground">
+                                    <ChevronDown className="h-4 w-4" />
+                                </motion.span>
+                            </>
+                        ) : null}
+                    </motion.button>
+                )}
+            </AnimatePresence>
+
+            <AnimatePresence initial={false} mode="popLayout">
+                {open ? (
+                    <motion.div
+                        key="panel"
+                        layoutId={layoutId}
+                        role="listbox"
+                        transition={morph}
+                        style={{ borderRadius: 16 }}
+                        className="absolute top-0 -right-2 -left-2 z-30 overflow-hidden border border-border/30 bg-background backdrop-blur-md">
+                        <button type="button" onClick={() => setOpen(false)} className={cn(HEAD, 'w-full outline-none')}>
+                            {activeAccount ? <AccountAvatar account={activeAccount} /> : null}
+                            <motion.span layout="position" className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                                {activeAccount?.name ?? t('selectAccount')}
+                            </motion.span>
+                            <motion.span layout="position" animate={{ rotate: 180 }} transition={morph} className="text-muted-foreground">
+                                <ChevronDown className="h-4 w-4" />
+                            </motion.span>
+                        </button>
+
+                        <motion.ul
+                            initial="hidden"
+                            animate="show"
+                            variants={reduce ? undefined : LIST}
+                            className={cn('max-h-64 overflow-y-auto p-1.5', armed ? '' : 'pointer-events-none')}>
+                            {accounts.map((account) => {
+                                const selected = account.id === activeAccount?.id;
+                                return (
+                                    <motion.li
+                                        key={account.id}
+                                        variants={reduce ? undefined : ITEM}
+                                        className={cn(
+                                            'flex items-center rounded-xl pr-1 text-sm transition-colors',
+                                            selected
+                                                ? 'bg-muted text-foreground'
+                                                : cn('text-muted-foreground', armed && 'hover:bg-muted hover:text-foreground'),
+                                        )}>
+                                        <button
+                                            type="button"
+                                            role="option"
+                                            aria-selected={selected}
+                                            onClick={() => {
+                                                onSelect(account.id);
+                                                setOpen(false);
+                                            }}
+                                            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left outline-none">
+                                            <AccountAvatar account={account} />
+                                            <span className="flex min-w-0 flex-1 flex-col">
+                                                <span className="truncate font-medium">{account.name}</span>
+                                                <span className="truncate text-xs text-muted-foreground">
+                                                    {truncateAddress(account.address)}
+                                                </span>
+                                            </span>
+                                            {selected ? <Check className="h-4 w-4 shrink-0 text-foreground" /> : null}
+                                        </button>
+                                        <CopyButton value={account.address} labels={labels} />
+                                    </motion.li>
+                                );
+                            })}
+                        </motion.ul>
+                    </motion.div>
+                ) : null}
+            </AnimatePresence>
+        </div>
+    );
+}

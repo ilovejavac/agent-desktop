@@ -10,8 +10,7 @@ export default {
     }),
 
     /** 页面默认使用普通 task，全部累计由 Renderer 的模块级 store 完成。 */
-    stream: task((signal, text: string, count: number, intervalMs: number = 2) =>
-        emitItems(signal, text, count, intervalMs)),
+    stream: task((signal, text: string, count: number, intervalMs: number = 2) => emitItems(signal, text, count, intervalMs)),
 
     /** 保留的可恢复示例：在相同收发流程上，显式增加业务累计和快照读取。 */
     simulate: task.withSnapshot<AutomationSnapshot>()(
@@ -20,7 +19,7 @@ export default {
             const items: StreamItem[] = [];
             snapshots.provide(() => snapshots.capture({ items, elapsedMs: null }));
 
-            return await emitItems(signal, text, count, intervalMs, item => {
+            return await emitItems(signal, text, count, intervalMs, (item) => {
                 items.push(item); // 先更新权威状态，再发对应事件，保证快照与增量一致。
             });
         },

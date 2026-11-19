@@ -1,33 +1,43 @@
-import { memo } from 'react';
+import { MessageScroller } from '@/shared/ui/agents/message-scroller.tsx';
+import { StreamingResponse, type StreamingResponseStatus } from '@/shared/ui/agents/streaming-response.tsx';
 import { automationSession } from '../model/session.ts';
-import { useAutomationSource } from '../use-automation.ts';
+import type { AutomationStatus } from '../model/types.ts';
+import { useAutomationSource, useTypedText } from '../use-automation.ts';
 
 /**
- * 任务的结果列表。
+ * 任务结果：beUI 的响应卡片（和聊天页 ResponseDemo 同一个 `StreamingResponse`），
+ * 外面套 beUI 的 `MessageScroller` —— 流式期间视口跟着最新内容走。
  *
- * 订阅分成两级：这里只订阅"有哪些块"，每个块再各自订阅自己那 64 条。
- * 于是第 1000 条到达时只有当前块重渲染，而不是整页 1000 行。
- *
- * `memo` 能真的挡住重渲染，是因为块快照是**冻结**的：同一块没变化时
- * getSnapshot 返回的永远是同一个数组引用。
+ * 内容是**纯文本 + 打字机**（`useTypedText`）：没有逐条元素，也不是整段一次性铺满，
+ * 而是每帧往外露一点，所以看到的是"字在流出来"。
  */
 export function AutomationJobResults({ id }: { id: string }) {
-    const blockIds = useAutomationSource(automationSession.entry(id).data.blockIds);
+    const tracked = automationSession.entry(id);
+    const status = useAutomationSource(tracked.status);
+    const text = useTypedText(tracked.data.text);
+    const responseStatus = toResponseStatus(status);
 
     return (
-        <ul
-            className="rounded-md border border-border bg-muted/30 p-3 font-mono text-xs leading-6 break-words"
+        <MessageScroller
             data-results={id}
-        >
-            {blockIds.length === 0
-                ? <li>等待任务内容。</li>
-                : blockIds.map(index => <ItemBlock key={index} id={id} index={index} />)}
-        </ul>
+            className="h-[420px] rounded-xl border border-border"
+            viewportClassName="p-3"
+            label="任务结果流"
+            busy={responseStatus === 'streaming'}>
+            <StreamingResponse
+                status={responseStatus}
+                // 复制的是后台已经收到的全量文本，不是"此刻露出来的前缀"。
+                onCopy={() => navigator.clipboard?.writeText(tracked.data.text.getSnapshot())}
+                // 外层 MessageScroller 已经是 aria-live 日志区，这里不再重复播报。
+                announce={false}>
+                {text.length === 0 ? <p>等待任务内容。</p> : text}
+            </StreamingResponse>
+        </MessageScroller>
     );
 }
 
-/** 一个块：订阅自己那份快照，块之间互不影响。 */
-const ItemBlock = memo(function ItemBlock({ id, index }: { id: string; index: number }) {
-    const items = useAutomationSource(automationSession.entry(id).data.block(index));
-    return <>{items.map(item => <li key={item.index}>#{String(item.index).padStart(3, '0')} {item.text}</li>)}</>;
-});
+/** job 状态 → beUI 响应状态：还在推进就是 streaming，失败或掉线是 error，其余都算收完。 */
+function toResponseStatus({ state, connection }: AutomationStatus): StreamingResponseStatus {
+    if (connection === 'failed' || state === 'failed') return 'error';
+    return state === 'succeeded' || state === 'cancelled' ? 'complete' : 'streaming';
+}

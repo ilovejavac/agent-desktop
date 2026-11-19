@@ -1,5 +1,10 @@
-export {ChatWindow} from './ui/chat-window'
-export {ChatInput} from './ui/chat-input'
-export {ChatArtifact} from './ui/chat-artifact'
-export {ChatSidebar} from './ui/chat-sidebar'
-export {useChat} from './use-chat'
+export { ChatWindow } from './ui/chat-window';
+export { ChatInput } from './ui/chat-input';
+export { ChatArtifact } from './ui/chat-artifact';
+export { ChatSidebar } from './ui/chat-sidebar';
+export { useChat } from './use-chat';
+export { ChatSession, getChatSession } from './model/session.ts';
+export { createDesktopChatSource } from './model/desktop-source.ts';
+export { createTaskChatSource } from './model/task-source.ts';
+export { createHistoryState } from './model/history.ts';
+export type { ChatEvent, ChatEventSource, ChatSourceFactory, ChatState, ChatHistoryRun, ChatWireMessage } from './model/types.ts';

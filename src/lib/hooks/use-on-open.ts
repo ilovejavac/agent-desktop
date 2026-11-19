@@ -2,7 +2,7 @@
 // 本文件由 `bun run beui:install` 生成，不要手改（`bun run beui:check` 会报本地改动）。
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
-import { useState } from "react";
+import { useState } from 'react';
 
 /**
  * Runs `start` during the render in which `open` becomes true.
@@ -18,9 +18,9 @@ import { useState } from "react";
  * during this one's render. Put those in an effect keyed to `open`.
  */
 export function useOnOpen(open: boolean, start: () => void) {
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) start();
-  }
+    const [wasOpen, setWasOpen] = useState(open);
+    if (open !== wasOpen) {
+        setWasOpen(open);
+        if (open) start();
+    }
 }

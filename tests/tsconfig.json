@@ -1,15 +1,15 @@
 {
-  "extends": "../tsconfig.json",
-  "compilerOptions": {
-    "types": ["node", "bun"],
-    "paths": {
-      "@/*": ["../src/*"],
-      "~/*": ["../*"],
-      "~/service.generated.ts": ["./thread/fixture-types.ts"],
-      "~/service.generated.ts?main": ["../service.generated.ts"],
-      "~/service.generated.ts?worker": ["../service.generated.ts"]
-    }
-  },
-  "include": ["**/*.ts", "../src/vite-env.d.ts"],
-  "references": []
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "types": ["node", "bun"],
+        "paths": {
+            "@/*": ["../src/*"],
+            "~/*": ["../*"],
+            "~/service.generated.ts": ["./thread/fixture-types.ts"],
+            "~/service.generated.ts?main": ["../service.generated.ts"],
+            "~/service.generated.ts?worker": ["../service.generated.ts"]
+        }
+    },
+    "include": ["**/*.ts", "../src/vite-env.d.ts"],
+    "references": []
 }
