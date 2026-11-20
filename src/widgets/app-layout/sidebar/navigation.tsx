@@ -1,7 +1,12 @@
+import { useReducedMotion } from 'motion/react';
 import { NavLink } from 'react-router-dom';
+import { EASE_OUT } from '@/lib/ease.ts';
 import { cn } from '@/shared/lib/cn';
+import { AnimatedSidebarMenuItem } from '@/shared/ui/motion/animated-sidebar.tsx';
 import type { NavItem } from '../types.ts';
 import { SharedLayoutBg } from '@/shared/ui/motion/shared-layout-bg.tsx';
+
+const ROW_COLLAPSE = { type: 'spring', bounce: 0, duration: 0.24 } as const;
 
 /** 这一行「划过去高亮」画在哪一层。 */
 export type NavHoverSurface = 'self' | 'list';
@@ -12,6 +17,7 @@ export function NavigateBar({
     label,
     labelContent,
     trailing,
+    action,
     variant = 'primary',
     end,
     hoverSurface = 'self',
@@ -39,6 +45,7 @@ export function NavigateBar({
                 cn(
                     'flex items-center gap-2 rounded-lg transition-colors',
                     isSub ? 'px-3 py-1.5 text-sm' : 'px-3 py-2',
+                    action && 'pr-9',
                     isActive
                         ? 'bg-[var(--nav-highlight)] font-500'
                         : ['opacity-70', hoverSurface === 'self' && 'hover:bg-[var(--nav-highlight)]'],
@@ -76,18 +83,50 @@ export function NavigateBar({
  * 行距（gap-*）由调用方通过 className 传，别在这里设默认值：cn() 不去重冲突类，
  * 默认 gap 和传入 gap 会同时留在 class 上。
  */
-export function NavList({ items, variant = 'primary', className }: { items: NavItem[]; variant?: 'primary' | 'sub'; className?: string }) {
+export function NavList({
+    items,
+    variant = 'primary',
+    className,
+    itemMotion,
+}: {
+    items: NavItem[];
+    variant?: 'primary' | 'sub';
+    className?: string;
+    itemMotion?: { gap: number; exitingTo?: string; onExitComplete: () => void };
+}) {
+    const reduce = useReducedMotion();
+    const Row = itemMotion ? AnimatedSidebarMenuItem : 'li';
+
     return (
         <SharedLayoutBg
             as="ul"
             inset={0}
+            style={itemMotion && { rowGap: itemMotion.gap }}
             pillClassName="rounded-lg bg-[var(--nav-highlight)]"
             className={cn('m-0 list-none p-0', className)}>
-            {items.map((item) => (
-                <li key={item.to}>
-                    <NavigateBar {...item} variant={variant} hoverSurface="list" />
-                </li>
-            ))}
+            {items.map((item) => {
+                const exit = itemMotion?.exitingTo === item.to ? itemMotion : undefined;
+                return (
+                    <Row
+                        key={item.to}
+                        className={cn('group/nav-item', exit && 'pointer-events-none overflow-clip')}
+                        inert={exit ? true : undefined}
+                        {...(exit && {
+                            animate: {
+                                height: 0,
+                                marginBottom: items.length > 1 ? -exit.gap : 0,
+                                opacity: 0,
+                                transition: reduce
+                                    ? { duration: 0 }
+                                    : { ...ROW_COLLAPSE, opacity: { duration: 0.13, ease: EASE_OUT } },
+                            },
+                            onAnimationComplete: exit.onExitComplete,
+                        })}>
+                        <NavigateBar {...item} variant={variant} hoverSurface="list" />
+                        {item.action && <div className="absolute inset-y-0 right-2 flex items-center">{item.action}</div>}
+                    </Row>
+                );
+            })}
         </SharedLayoutBg>
     );
 }

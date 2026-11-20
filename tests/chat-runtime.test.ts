@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -33,7 +34,7 @@ async function runtime(
         write: false,
         platform: 'node',
         format: 'cjs',
-        external: ['@wali/agent-core', '~/electron/service.ts'],
+        external: ['@wali/agent-core', '~/electron/service.ts', 'bun:sqlite'],
         logLevel: 'silent',
     });
     const events: Events['event'][] = [];
@@ -59,13 +60,15 @@ async function runtime(
     }
 
     const module = { exports: {} as typeof import('../service/chat/chatRuntime.worker.ts') };
+    const process = { env: { WALI_JSON_DATA_DIR: directory, WALI_DATABASE_PATH: join(directory, 'wali.sqlite3') } };
     vm.runInNewContext(bundle.outputFiles[0].text, {
         module,
         exports: module.exports,
         AbortController,
         Error,
-        process: { env: { WALI_JSON_DATA_DIR: directory } },
+        process,
         require(id: string) {
+            if (id === 'node:process') return process;
             if (id === '@wali/agent-core') return { AgentSessionService: FakeSession };
             if (id === '~/electron/service.ts')
                 return { emit: { chatRuntime: {
@@ -134,10 +137,14 @@ test('chat forwards only the attachment path to the agent and restores it from h
 test('session creation prepares a single journal and reuses it after reopening', async () => {
     const directory = await historyDirectory();
     const sessionId = '../session-1';
-    const historyRoot = join(directory, 'chat-history');
     const sessionKey = createHash('sha256').update(sessionId).digest('hex');
     const filename = `${sessionKey}.jsonl`;
+    const historyRoot = join(directory, 'sessions', '2026', '11', '05');
     const path = join(historyRoot, filename);
+    const db = new Database(join(directory, 'wali.sqlite3'));
+    db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, storage TEXT NOT NULL) STRICT');
+    db.run('INSERT INTO sessions VALUES (?, ?, ?)', [sessionId, 'Original', path]);
+    db.close();
     const initialSizes: number[] = [];
     const createRuntime = () => runtime(async () => {}, directory, async () => {
         initialSizes.push((await readFile(path)).length);
@@ -161,6 +168,48 @@ test('session creation prepares a single journal and reuses it after reopening',
     expect((await reopened.history(sessionId)).map(({ user }) => user.content)).toEqual(['first', 'second', 'third']);
 });
 
+test('reopens the indexed compaction checkpoint with subsequent short-term context', async () => {
+    const directory = await historyDirectory();
+    const database = join(directory, 'wali.sqlite3');
+    const sessionId = 'context-session';
+    let persistence: CreateAgentSessionOptions['persistence'];
+    const chat = await runtime(async ({ prompt }, receiveOptions) => {
+        const store = persistence!.contextStore;
+        if (prompt === 'compact') {
+            const { requestId } = receiveOptions;
+            expect(requestId).toBe('compaction-request');
+            await store.save(sessionId, 'compressed', requestId);
+        } else if (prompt === 'compact again') {
+            await store.save(sessionId, 'new checkpoint', receiveOptions.requestId);
+        } else await store.save(sessionId, 'compressed and recent');
+    }, directory, async (options) => { persistence = options.persistence; });
+    await chat.send(sessionId, 'compact', 'compaction-request');
+    expect(await chat.terminal('compaction-request')).toMatchObject({ status: 'complete' });
+    await chat.send(sessionId, 'next', 'ordinary-request');
+    expect(await chat.terminal('ordinary-request')).toMatchObject({ status: 'complete' });
+
+    const db = new Database(database, { readonly: true });
+    try {
+        const query = db.query<{ storage: string; requestid: string }, [string]>('SELECT storage, requestid FROM sessions WHERE id = ?');
+        const record = query.get(sessionId)!;
+        expect(record.requestid).toBe('compaction-request');
+        const base = record.storage.slice(0, -'.jsonl'.length);
+        await mkdir(`${base}.context.${createHash('sha256').update('failed-compaction').digest('hex')}.jsonl`);
+        await chat.send(sessionId, 'compact again', 'failed-compaction');
+        expect(await chat.terminal('failed-compaction')).toMatchObject({ status: 'error' });
+        expect(query.get(sessionId)?.requestid).toBe('compaction-request');
+        await writeFile(`${base}.context.jsonl`, 'stale unindexed checkpoint');
+    } finally {
+        db.close();
+    }
+    const reopened = await runtime(async () => {}, directory, async ({ persistence }) => {
+        expect(await persistence!.contextStore.load(sessionId)).toBe('compressed and recent');
+    });
+    await reopened.send(sessionId, 'new', 'after-restart');
+    expect(await reopened.terminal('after-restart')).toMatchObject({ status: 'complete' });
+    expect((await reopened.history(sessionId)).map(({ user }) => user.content)).toEqual(['compact', 'next', 'compact again', 'new']);
+});
+
 test('history includes earlier per-request files alongside the session journal', async () => {
     const directory = await historyDirectory();
     const sessionId = 'session-1';
@@ -169,13 +218,15 @@ test('history includes earlier per-request files alongside the session journal',
     await mkdir(legacyDirectory, { recursive: true });
     const legacy = [{ type: 'start', prompt: 'legacy', at: 1 }, { type: 'end', status: 'complete', at: 2 }];
     await writeFile(join(legacyDirectory, 'old-request.jsonl'), `${legacy.map((entry) => JSON.stringify(entry)).join('\n')}\n`);
+    const legacyContext = join(directory, 'chat-context');
+    await mkdir(legacyContext);
+    await writeFile(join(legacyContext, `${sessionKey}.jsonl`), 'old-checkpoint\n');
 
     const chat = await runtime(async () => {}, directory, async ({ persistence }) => {
         const store = persistence!.contextStore;
-        expect(await store.load(sessionId)).toBeUndefined();
+        expect(await store.load(sessionId)).toBe('old-checkpoint\n');
         await store.save(sessionId, 'first-checkpoint\n');
         await store.save(sessionId, 'latest-checkpoint\n');
-        expect(await readFile(join(directory, 'chat-context', `${sessionKey}.jsonl`), 'utf8')).toBe('latest-checkpoint\n');
         expect(await store.load(sessionId)).toBe('latest-checkpoint\n');
         expect(await persistence?.loadLegacyMessages?.()).toEqual([{ role: 'user', content: 'legacy' }]);
     });

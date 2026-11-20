@@ -11,7 +11,7 @@ export function getNavItems(t: TFunction): NavItem[] {
     return [
         { to: '/', label: t('nav.chat'), icon: 'i-hugeicons-message-01' },
         { to: '/project', label: t('nav.project'), icon: 'i-hugeicons-folder-01' },
-        { to: '/automation', label: t('nav.automation'), icon: 'i-hugeicons-clock-01' },
+        // { to: '/automation', label: t('nav.automation'), icon: 'i-hugeicons-clock-01' },
         { to: '/extension', label: t('nav.extension'), icon: 'i-hugeicons-resources-add' },
         { to: '/usage', label: t('nav.usage'), icon: 'i-hugeicons-chart-03' },
     ];

@@ -92,12 +92,14 @@ return <ChatWindow state={chat.state} />;
 `session` Worker 另开内存 Agent 会话生成标题，不占用聊天请求队列，也不写聊天历史。生成成功时更新 SQLite
 并刷新页头和侧栏；生成失败时保留初始标题。
 
+选择侧栏会话右侧操作菜单的“删除对话”后，直接删除 SQLite 会话记录，保留本地历史文件。正在保存或生成的会话暂不可删除。删除当前会话后返回新对话页。
+
 桌面聊天只在提交时检查输入大小。UTF-8 原文超过 8 KiB 时，渲染层调用独立的 `desktop.textFile.write(text)` Worker，在
 `userData/json/chat-attachments` 写入 TXT。聊天请求和历史仅保存返回的绝对路径，由 Agent 的 `read`
 工具按需读取。短输入原样发送；写入失败时不发消息，草稿保留以便重试。
 
-Worker 创建会话时在 `userData/json/chat-history` 下创建或复用对应的 JSONL 文件，文件名使用 `sessionId` 的
-SHA-256。后续请求把提问、turn 边界、完整消息快照和终态追加到同一文件，记录按请求区分。
+新会话按创建时的本地日期分配 `userData/json/sessions/YYYY/MM/DD/<会话哈希>.jsonl`，路径写入 SQLite 的 `sessions.storage`。
+Worker 首次发送时创建文件，后续请求按 SQLite 中的原路径追加提问、turn 边界、完整消息快照和终态，不按发送日期换文件。旧日志留在原位。
 `desktop.chatRuntime.history(sessionId)` 读取会话日志及旧版按请求保存的历史。桌面聊天页面打开时先订阅该会话的事件，再用
 `desktop.chatRuntime.snapshot(sessionId)`
 读取历史和正在执行的请求。快照附带事件序号，页面只追加该序号之后的事件。离开页面时释放订阅，重新进入或连接恢复时重新读取。进程意外退出后，已保存的消息仍可读取，缺少终态的请求按中断记录展示。
@@ -106,10 +108,10 @@ SHA-256。后续请求把提问、turn 边界、完整消息快照和终态追�
 聊天 Worker 意外退出时，Bun 池回收并替换线程。Bun 池进程退出时，聊天连接会按现有策略重连。
 
 `AgentSessionService.close(30 * 60_000)` 在运行和队列清空后开始计时，期间的新输入重置计时。关闭完成后 Runtime
-回收实例。Worker 通过 `onMessageEnd` 追加完整消息，事件只传结束状态和消息标识等元数据。Worker 实现 `AgentContextStore`，在
-`userData/json/chat-context` 读取及原子替换模型上下文检查点。后续按相同 `sessionId` 创建实例时，`agent-core`
-从检查点恢复，只使用最近一次完成的压缩结果、该结果保留的尾部和此后的消息。压缩掉的消息仍由 `chat-history`
-提供给页面。首次为旧会话建立模型上下文时，可从旧版页面日志导入对话。
+回收实例。Worker 通过 `onMessageEnd` 追加完整消息，事件只传结束状态和消息标识等元数据。`AgentContextStore` 将模型上下文检查点放在日志旁边，原子替换文件。
+压缩成功并写入检查点后，才把该次请求 ID 写入 SQLite 的 `sessions.requestid`。未压缩时该字段为 `NULL`，普通请求只更新当前检查点。
+恢复时按 `storage` 和 `requestid` 直接读取检查点，无需回放页面历史；`agent-core` 使用最近的压缩结果、该结果保留的尾部及后续消息。
+旧会话仍可读取 `chat-context` 检查点；没有检查点时才从页面日志导入对话。压缩前的消息仍保留在页面日志里。
 
 ```tsx
 const chat = useChat(session);

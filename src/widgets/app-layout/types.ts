@@ -9,4 +9,5 @@ export type NavItem = {
     /** UnoCSS icon class. */
     icon: string;
     trailing?: ReactNode;
+    action?: ReactNode;
 };

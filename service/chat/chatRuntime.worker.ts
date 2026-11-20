@@ -3,7 +3,10 @@ import { AgentSessionService } from '@wali/agent-core';
 import { emit } from '~/electron/service.ts';
 import { createChatState, reduceChatEvent } from '../../src/features/chat/model/events.ts';
 import type { ChatEvent, ChatState } from '../../src/features/chat/model/types.ts';
-import { chatContextStore, createChatHistory, readChatHistory } from './chat-history.ts';
+import { resolveSessionFile } from '../session/session-paths.ts';
+import { ensureSession, getSession } from '../session/session.sqlite.ts';
+import { createChatContextStore } from './chat-context.ts';
+import { createChatHistory, readChatHistory } from './chat-history.ts';
 import { chatOptions as options } from './chat-options.ts';
 import type { ChatRuntimeActivity, ChatRuntimeOutcome, ChatRuntimeSnapshot } from './chatRuntime.events.ts';
 
@@ -15,6 +18,7 @@ interface LiveRequest {
 
 interface LiveSession {
     service: AgentSessionService;
+    journal: string;
     archive: Awaited<ReturnType<typeof createChatHistory>>;
     requests: Map<string, LiveRequest>;
     revision: number;
@@ -41,22 +45,24 @@ function validateSessionId(sessionId: string): void {
     if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('INVALID_SESSION_ID');
 }
 
-function openSession(sessionId: string, existingArchive?: LiveSession['archive']): Promise<LiveSession> {
+function openSession(sessionId: string, prompt: string, previous?: LiveSession): Promise<LiveSession> {
     const opening = (async () => {
-        const archive = existingArchive ?? (await createChatHistory(sessionId));
+        const record = ensureSession(sessionId, prompt.trim().slice(0, 30));
+        const journal = resolveSessionFile(sessionId, record.storage);
+        const archive = previous?.journal === journal ? previous.archive : await createChatHistory(journal);
         const service = await AgentSessionService.create({
             id: sessionId,
             stream: { send: async () => {} },
             persistence: {
-                contextStore: chatContextStore,
+                contextStore: createChatContextStore(record, journal),
                 initialOptions: options,
-                loadLegacyMessages: async () => (await readChatHistory(sessionId)).flatMap((run) => [
+                loadLegacyMessages: async () => (await readChatHistory(sessionId, journal)).flatMap((run) => [
                     run.user,
                     ...run.turns.flatMap((turn) => turn.messages),
                 ]),
             },
         });
-        const session = { service, archive, requests: new Map<string, LiveRequest>(), revision: 0 };
+        const session = { service, journal, archive, requests: new Map<string, LiveRequest>(), revision: 0 };
         void service.close(idleMs).then(() => {
             if (!session.requests.size) remove();
         });
@@ -75,7 +81,7 @@ export default {
 
     async history(sessionId: string) {
         validateSessionId(sessionId);
-        return readChatHistory(sessionId);
+        return readChatHistory(sessionId, resolveSessionFile(sessionId, getSession(sessionId)?.storage));
     },
 
     async snapshot(sessionId: string): Promise<ChatRuntimeSnapshot> {
@@ -85,7 +91,8 @@ export default {
             const session = await opening;
             const revision = session?.revision;
             const requests = [...(session?.requests ?? [])];
-            const history = await readChatHistory(sessionId, new Set(requests.map(([, request]) => request.archiveId)));
+            const journal = session?.journal ?? resolveSessionFile(sessionId, getSession(sessionId)?.storage);
+            const history = await readChatHistory(sessionId, journal, new Set(requests.map(([, request]) => request.archiveId)));
             if (sessions.get(sessionId) !== opening || session?.revision !== revision) continue;
             return { sequence, history, requests: requests.map(([requestId, { state }]) => ({ requestId, state })) };
         }
@@ -96,12 +103,12 @@ export default {
         if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('INVALID_PROMPT');
         if (typeof requestId !== 'string' || !requestId.trim()) throw new Error('INVALID_REQUEST_ID');
 
-        let opening = sessions.get(sessionId) ?? openSession(sessionId);
+        let opening = sessions.get(sessionId) ?? openSession(sessionId, prompt);
         let session = await opening;
         while (session.service.closed) {
             await session.service.close();
             if (sessions.get(sessionId) === opening) sessions.delete(sessionId);
-            opening = sessions.get(sessionId) ?? openSession(sessionId, session.archive);
+            opening = sessions.get(sessionId) ?? openSession(sessionId, prompt, session);
             session = await opening;
         }
         const { service, archive, requests } = session;
@@ -144,6 +151,7 @@ export default {
         const turn = service.receive(
             { prompt, options },
             {
+                requestId,
                 signal: controller.signal,
                 async onMessageEnd(message) {
                     await started;

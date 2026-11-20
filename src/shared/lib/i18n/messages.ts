@@ -54,6 +54,9 @@ const messages: Messages = {
         newSession: { 'zh-CN': '新对话', en: 'New chat' },
         sessionRunning: { 'zh-CN': '对话运行中', en: 'Conversation running' },
         sessionListError: { 'zh-CN': '无法加载会话列表', en: 'Could not load conversations' },
+        sessionActionsFor: { 'zh-CN': '「{{title}}」的操作', en: 'Actions for “{{title}}”' },
+        deleteSession: { 'zh-CN': '删除对话', en: 'Delete conversation' },
+        deleteSessionError: { 'zh-CN': '无法删除对话，请重试。', en: 'Could not delete the conversation. Try again.' },
         newSessionError: { 'zh-CN': '无法开始对话：{{error}}', en: 'Could not start the conversation: {{error}}' },
         mermaid: {
             diagram: { 'zh-CN': 'Mermaid 图表', en: 'Mermaid diagram' },

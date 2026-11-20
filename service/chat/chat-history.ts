@@ -1,9 +1,8 @@
 import { Buffer } from 'node:buffer';
-import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { AgentContextStore } from '@wali/agent-core';
 import type { ChatHistoryRun, ChatMessageEnd, ChatWireMessage } from '../../src/features/chat/model/types.ts';
+import { legacySessionFile } from '../session/session-paths.ts';
 import type { ChatRuntimeOutcome } from './chatRuntime.events.ts';
 
 type Entry =
@@ -11,43 +10,6 @@ type Entry =
     | { type: 'turn'; at: number }
     | { type: 'message'; message: ChatWireMessage; at: number }
     | ({ type: 'end'; at: number } & ChatRuntimeOutcome);
-
-function sessionStorage(sessionId: string): { root: string; key: string } {
-    const directory = process.env.WALI_JSON_DATA_DIR;
-    if (!directory) throw new Error('[chatRuntime] WALI_JSON_DATA_DIR 未配置');
-    return { root: directory, key: createHash('sha256').update(sessionId).digest('hex') };
-}
-
-function journalPath(directory: string, key: string): string {
-    return join(directory, `${key}.jsonl`);
-}
-
-export function chatHistoryFile(sessionId: string): string {
-    const { root, key } = sessionStorage(sessionId);
-    return journalPath(join(root, 'chat-history'), key);
-}
-
-function chatContextFile(sessionId: string): string {
-    const { root, key } = sessionStorage(sessionId);
-    return join(root, 'chat-context', `${key}.jsonl`);
-}
-
-export const chatContextStore: AgentContextStore = {
-    async load(sessionId) {
-        return readFile(chatContextFile(sessionId), 'utf8').catch(missingAs(undefined));
-    },
-    async save(sessionId, checkpoint) {
-        const filename = chatContextFile(sessionId);
-        const temporary = `${filename}.${randomUUID()}.tmp`;
-        await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
-        try {
-            await writeFile(temporary, checkpoint, { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true });
-            await rename(temporary, filename);
-        } finally {
-            await rm(temporary, { force: true });
-        }
-    },
-};
 
 function messageEndMetadata(message: ChatWireMessage): ChatMessageEnd {
     const { role, timestamp, responseId, stopReason, errorMessage, toolCallId, toolName, isError, durationMs } = message;
@@ -77,8 +39,7 @@ async function prepareJournal(filename: string): Promise<void> {
     }
 }
 
-export async function createChatHistory(sessionId: string) {
-    const filename = chatHistoryFile(sessionId);
+export async function createChatHistory(filename: string) {
     await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
     await prepareJournal(filename);
     let pending = Promise.resolve();
@@ -140,17 +101,20 @@ function readRuns(text: string, activeArchives?: ReadonlySet<string>, legacyId?:
     return [...runs.values()];
 }
 
-export async function readChatHistory(sessionId: string, activeArchives?: ReadonlySet<string>): Promise<ChatHistoryRun[]> {
-    const { root, key } = sessionStorage(sessionId);
-    const directory = join(root, 'chat-history');
-    const legacyDirectory = join(directory, key);
+export async function readChatHistory(sessionId: string, filename: string, activeArchives?: ReadonlySet<string>): Promise<ChatHistoryRun[]> {
+    const legacyFile = legacySessionFile(sessionId);
+    const legacyDirectory = legacyFile.slice(0, -'.jsonl'.length);
     const files = await readdir(legacyDirectory).catch(missingAs([]));
     const runs: ChatHistoryRun[] = [];
     for (const file of files) {
         if (!file.endsWith('.jsonl') || activeArchives?.has(file.slice(0, -6))) continue;
         runs.push(...readRuns(await readFile(join(legacyDirectory, file), 'utf8'), undefined, file.slice(0, -6)));
     }
-    const journal = await readFile(journalPath(directory, key), 'utf8').catch(missingAs(''));
+    if (legacyFile !== filename) {
+        const legacyJournal = await readFile(legacyFile, 'utf8').catch(missingAs(''));
+        runs.push(...readRuns(legacyJournal, activeArchives));
+    }
+    const journal = await readFile(filename, 'utf8').catch(missingAs(''));
     runs.push(...readRuns(journal, activeArchives));
     return runs.sort((left, right) => left.startedAt - right.startedAt);
 }

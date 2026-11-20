@@ -18,6 +18,7 @@ app.whenReady().then(async () => {
     if (!app.isPackaged) process.env.WALI_BUN_EXECUTABLE = bun;
     const historyDirectory = fs.mkdtempSync(path.join(app.getPath('temp'), 'wali-fixture-history-'));
     process.env.WALI_JSON_DATA_DIR = historyDirectory;
+    process.env.WALI_DATABASE_PATH = path.join(historyDirectory, 'wali.sqlite3');
     const host = new ThreadHost(__dirname, app.isPackaged ? runtime : undefined);
     host.start();
     registerIpcModules();

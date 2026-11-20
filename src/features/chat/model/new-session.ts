@@ -8,7 +8,7 @@ type SessionEntry = Pick<SessionStore, 'id' | 'title'>;
 
 const pendingSessions = new Map<string, SessionEntry>();
 let storedSessions: readonly SessionEntry[] = [];
-let snapshot = { sessions: storedSessions, error: false };
+let snapshot = { sessions: storedSessions, loaded: false, error: false };
 let revision = 0;
 const sessionChanges = new EventTarget();
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -22,9 +22,10 @@ export function getChatSessionsSnapshot() {
     return snapshot;
 }
 
-function publishSessions(error = snapshot.error): void {
+function publishSessions(error = snapshot.error, loaded = snapshot.loaded): void {
     snapshot = {
         sessions: [...[...pendingSessions.values()].reverse(), ...storedSessions.filter(({ id }) => !pendingSessions.has(id))],
+        loaded,
         error,
     };
     sessionChanges.dispatchEvent(new Event('change'));
@@ -36,10 +37,23 @@ export async function refreshChatSessions(): Promise<void> {
         const sessions = await desktop.session.list();
         if (current !== revision) return;
         storedSessions = sessions;
-        publishSessions(false);
+        publishSessions(false, true);
     } catch {
         if (current === revision) publishSessions(true);
     }
+}
+
+export function isChatSessionPending(id: string): boolean {
+    return pendingSessions.has(id);
+}
+
+export async function deleteChatSession(id: string): Promise<void> {
+    if (isChatSessionPending(id)) throw new Error('SESSION_PENDING');
+    await desktop.session.delete(id);
+    initialPrompts.delete(id);
+    storedSessions = storedSessions.filter((session) => session.id !== id);
+    void refreshChatSessions();
+    publishSessions();
 }
 
 export function createChatSession(originalInput: string): string {

@@ -118,8 +118,8 @@ export default {
   再调用 `db.run`，否则会借到另一条连接。
 - 不向渲染层暴露任意 SQL。重查询建议放到 utility/worker 进程，避免阻塞主进程事件循环。
 
-`desktop.session` 提供 `create({ id, title, storage })`、`list()` 和 `delete(id)`。
-`id` 由调用方提供且不可重复，`storage` 只记录会话文件路径；删除记录不会删除文件。
+`desktop.session` 提供 `create({ id, title })`、`list()` 和 `delete(id)`。
+`id` 由调用方提供且不可重复，`storage` 记录会话日志路径，`requestid` 记录最近一次成功压缩所属的请求 ID（未压缩时为 `NULL`）。删除记录不会删除文件。
 
 ## LowDB
 

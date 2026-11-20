@@ -25,11 +25,17 @@ function installNewChatFixture() {
                     case 'session.list':
                         result(sessions);
                         break;
+                    case 'session.delete': {
+                        const index = sessions.findIndex(({ id }) => id === data.args[0]);
+                        if (index >= 0) sessions.splice(index, 1);
+                        result(index >= 0);
+                        break;
+                    }
                     case 'session.create': {
-                        const session = { ...data.args[0], storage: 'fixture.jsonl' };
+                        const session = { ...data.args[0], storage: 'fixture.jsonl', requestid: null };
                         creating = session;
                         await allowCreate.promise;
-                        sessions.push(session, { id: 'idle', title: 'Idle chat', storage: 'idle.jsonl' });
+                        sessions.push(session, { id: 'idle', title: 'Idle chat', storage: 'idle.jsonl', requestid: null });
                         result(session);
                         break;
                     }
@@ -84,11 +90,23 @@ function installNewChatFixture() {
 
     const composer = () => document.querySelector<HTMLTextAreaElement>('textarea');
     const thread = () => document.querySelector('[data-slot="message-scroller"]');
+    function pressNewChat(modifier: 'ctrlKey' | 'metaKey') {
+        const event = new KeyboardEvent('keydown', { key: 'n', [modifier]: true, bubbles: true, cancelable: true });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        if (!event.defaultPrevented) throw new Error(`New chat must handle ${modifier}+N`);
+    }
+
     Object.assign(window, {
         async testNewChat() {
             await waitFor(composer, 'The home composer did not render');
             if (thread() || composer()!.value) throw new Error('Home must open with only an empty composer, not a conversation');
             if (sessions.length || sent.length) throw new Error('Opening the home page must not start a session');
+
+            document.querySelector<HTMLElement>('aside a[href="#/project"]')!.click();
+            await waitFor(() => location.hash === '#/project' && !composer(), 'The project page did not render');
+            pressNewChat('ctrlKey');
+            await waitFor(() => location.hash === '#/' && composer() && !composer()!.value, 'Ctrl+N must open the new chat composer');
+            if (creating || sent.length) throw new Error('The shortcut must not create a session before the first message');
 
             const prompt = 'First message';
             const input = composer()!;
@@ -144,12 +162,61 @@ function installNewChatFixture() {
                 throw new Error('The long title must leave room for the spinner on the right');
             }
             if (document.querySelector('aside a[href="#/idle"] [role="status"]')) throw new Error('Idle sessions must not show a spinner');
-            history.back();
-            await waitFor(() => composer() && !composer()!.value && !thread(), 'Returning home must show an empty composer');
+            pressNewChat('metaKey');
+            await waitFor(() => location.hash === '#/' && composer() && !composer()!.value && !thread(), 'Cmd+N must open a blank new chat');
+            if (sent.length !== 1 || sessions.length !== 2) throw new Error('Cmd+N must not start another session or send a message');
             if (!spinner()) throw new Error('The sidebar spinner must survive leaving the running conversation');
             finishRun!();
             await waitFor(() => !spinner(), 'The sidebar spinner must disappear when the background request settles');
-            return 'Home opens the new session, updates both titles with motion preferences, and keeps the sidebar spinner visible';
+
+            const idleLink = () => document.querySelector<HTMLElement>('aside a[href="#/idle"]');
+            const menuItem = () => document.querySelector<HTMLElement>('[role="menuitem"]');
+            const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]:not([inert])');
+            async function deleteFromMenu(link: Element) {
+                const row = link.closest('li')!;
+                const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+                if (!trigger || link.contains(trigger)) throw new Error('A separate action button must appear next to the chat link');
+                if (trigger.getBoundingClientRect().left < link.querySelector('[title]')!.getBoundingClientRect().right) {
+                    throw new Error('The action button must sit to the right of the conversation title without overlapping it');
+                }
+                if (getComputedStyle(trigger).opacity !== '0') throw new Error('The action button must be hidden by default');
+                trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+                await waitFor(menuItem, 'The chat action menu did not open');
+                const menu = menuItem()!.closest<HTMLElement>('[role="menu"]')!;
+                await waitFor(() => getComputedStyle(menu).visibility === 'visible', 'The menu must be positioned next to its trigger');
+                if (getComputedStyle(menu).transform !== 'none') throw new Error('The menu must fade into place without scaling or sliding');
+                if (menu.offsetWidth >= 176) throw new Error('The single-action menu must stay compact');
+                await waitFor(() => getComputedStyle(trigger).opacity === '1', 'The action button must stay visible while its menu is open');
+                const nextRow = row.nextElementSibling;
+                const start = row.getBoundingClientRect();
+                const nextTop = nextRow?.getBoundingClientRect().top;
+                menuItem()!.click();
+                if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    await waitFor(() => !row.isConnected || Number(getComputedStyle(row).opacity) < 1, 'Deleting must start a row fade-out');
+                    if (!row.isConnected || !row.inert) throw new Error('The deleted row must stay visible and noninteractive while fading out');
+                    const exit = row.getBoundingClientRect();
+                    if (Math.abs(exit.left - start.left) > 0.5) throw new Error('The deleted row must fade in place without sliding sideways');
+                    if (nextRow && nextTop !== undefined) {
+                        await waitFor(() => !row.isConnected || nextRow.getBoundingClientRect().top < nextTop - 2, 'The next row must move up');
+                        if (!row.isConnected || row.getBoundingClientRect().height >= start.height) {
+                            throw new Error('The sidebar must close the gap while the deleted row is still animating');
+                        }
+                    }
+                }
+                await waitFor(() => !link.isConnected || dialog(), 'Selecting delete must remove the conversation');
+                if (dialog()) throw new Error('Selecting delete must not open a confirmation dialog');
+            }
+            idleLink()!.click();
+            await waitFor(() => location.hash === '#/idle', 'The idle session did not open');
+            await deleteFromMenu(link()!);
+            if (String(location.hash) !== '#/idle') throw new Error('Deleting another conversation must not change the current route');
+            await deleteFromMenu(idleLink()!);
+            await waitFor(() => !idleLink() && location.hash === '#/' && !thread(), 'Deleting the current conversation must return home');
+            if (Number(sessions.length) !== 0) throw new Error('Deleted conversations must be removed from persistence');
+            location.hash = '#/idle';
+            await waitFor(() => location.hash === '#/' && !thread(), 'A deleted conversation must not reopen from its old URL');
+
+            return 'New chat shortcuts, session title and activity, and sidebar deletion with motion preferences passed';
         },
     });
 }
