@@ -50,7 +50,7 @@ success 抛出的异常；`then(success, failure)` 不捕获 success 的异常�
 
 | 来源                                                          | 传输                                           | 订阅                                          |
 |---------------------------------------------------------------|------------------------------------------------|-----------------------------------------------|
-| `.worker.ts` 普通方法，公共入口 `electron/service.ts` 的 emit | worker → 所属 utility → MessagePort → renderer | `events.a.item1(...)` / `events.a.item2(...)` |
+| `.worker.ts` 普通方法，公共入口 `electron/service.ts` 的 emit | worker → Bun 池 → 私有 IPC → utility → MessagePort → renderer | `events.a.item1(...)` / `events.a.item2(...)` |
 | `.worker.ts` 的 task，同一 emit                               | 同一路径，但按 jobId 私有投递                  | `job.events.item1(...)`，模块广播收不到       |
 | `.main.ts` 普通方法，同一公共入口的 emit                      | main → webContents.send → preload → renderer   | `events.a.item1(...)` / `events.a.item2(...)` |
 
@@ -63,10 +63,10 @@ job.events。事件共用连接与事件循环，不承诺慢监听器、CPU 或
 ## 进程、连接与池
 
 main 只交接每个 renderer—模块的 MessagePort、管理 utility 生命周期及执行显式 main 方法，不逐条转发 worker 请求、结果或事件。preload
-用 `window.postMessage` transfer 交给 renderer；普通返回值不会被解释为任务协议。窗口先创建，再并发 fork 全部默认模块，没有全局
-ready 门槛。
+用 `window.postMessage` transfer 交给 renderer。每个 utility 只负责转发端口和子进程 IPC，收到 Bun 池的 ready 后才交接端口。
+窗口与非懒池并行启动。整条业务链路使用私有父子进程 IPC，不依赖网络端口或 WebSocket。
 
-初次启动失败停止重试，下一次实际使用再尝试；并发使用合并启动。正常运行的 utility 崩溃立即重建一次；未被再次使用的替补即使
+初次启动失败等待下一次实际使用，并发使用合并启动。运行中的 Bun 池或其 utility 崩溃时，Main 通知该池对应的 Renderer 并重建一次。未被再次使用的替补即使
 ready 后又崩溃，也等待下一次使用，不形成重启循环。无热备、无旧请求重跑。Port 最长等待 10 秒，连接失败不回退到 main。
 
 每个池按声明启动常驻 worker（`shared` 3、`highlight` 0、测试夹具 1），上限按池声明（`shared` 6、`highlight` 2、测试夹具 `probe`
@@ -80,15 +80,17 @@ slots/queue，没有跨池调度；ready/submit 使用原生 `Promise.withResolv
 
 ### 池拓扑
 
-一个池 = 一个 utilityProcess + 一个 worker 池。模块归属由 `electron/thread/pools.ts` 的 `MODULE_POOLS` 决定，没有列出的模块全部进
+一个池由一个 Electron utility 桥接、一个 Bun 子进程和其中的 Worker 线程组成。模块归属由 `electron/thread/pools.ts` 的 `MODULE_POOLS` 决定，没有列出的模块全部进
 `shared` 池。
 
-标了「懒启动」的池（当前只有 `highlight`）：`lazy: true` 表示启动时不 fork 进程，等 renderer 第一次连接才现场起；
+标了「懒启动」的池在 renderer 第一次连接时启动。
 `minWorkers: 0` 表示连常驻 worker 也不留，第一次调用才 spawn、空闲 60s 后回收到 0。两者合起来就是「用到才起、用完不占」。
 
 | 池                 | 常驻        | 上限   | task 容量  | 成员                                                                          |
 |--------------------|-------------|--------|------------|-------------------------------------------------------------------------------|
 | `shared`           | 3           | 6      | 5 × 6 = 30 | 普通调用和 task 各最多使用 5 个 worker，合计最多使用 6 个 |
+| `chatRuntime`      | 1（懒启动） | 1      | —          | 聊天会话及请求取消 |
+| `textFile`         | 0（懒启动） | 1      | —          | 写入本地 UTF-8 文本文件并返回路径 |
 | `highlight`        | 0（懒启动） | 2      | —          | 仅 `highlight`；进程等第一次着色才 fork，worker 用完空闲回收                  |
 | `probe` / `stream` | 1           | 10 / 1 | 10 / 8     | 仅测试夹具                                                                    |
 
@@ -133,12 +135,12 @@ slots/queue，没有跨池调度；ready/submit 使用原生 `Promise.withResolv
 - 任务方法由扫描器静态识别（`service.generated.ts` 的 `taskMethods`），不再依赖 worker 启动时上报，因为共享池里的 worker
   不属于任何单一模块。
 
-协议分别使用请求 ID、全局唯一 jobId、连接 nonce、utility 代次、worker 执行 ID 和流 cursor/订阅 token，不以其中一个替代另一个。jobId
-携带模块和 utility 代次，main 不保存任务表。
+协议分别使用请求 ID、全局唯一 jobId、连接 nonce、Bun 池代次、worker 执行 ID 和流 cursor/订阅 token。jobId
+携带模块和 Bun 池代次，任务表由 Bun 池持有。
 
 ## 任务与取消
 
-任务在所属 utility 的 Map 中，包含 queued/running/cancelling/succeeded/failed/cancelled、执行归属、订阅及结果。成功接纳后立即返回
+任务在所属 Bun 池的 Map 中，包含 queued/running/cancelling/succeeded/failed/cancelled、执行归属、订阅及结果。成功接纳后立即返回
 renderer 本地句柄；队满直接拒绝提交，排队超时由 `job.result` 失败。queued/running/cancelling 的变化同步到已有句柄的 `state`
 ；终态经 result 通知。
 
@@ -150,14 +152,12 @@ Promise。同步循环必须检查 signal 并让出事件循环，不可取消�
 ## 私有流、重放与快照
 
 - task 内的 `emit` 通过异步上下文自动携带身份，仅进入该 job 的事件流；普通方法和 `.main.ts` 广播保持原行为。main 不逐条转发流。
-- **`await emit()` 只表示 Utility 已接收编码事件并纳入该 job 的重放窗口**。它不等待消费者 ACK、React
+- **`await emit()` 只表示 Bun 池已接收编码事件并纳入该 job 的重放窗口**。它不等待消费者 ACK、React
   绘制或落盘。已移除额度预申请和阻塞生产者的激活握手。
 - 每个运行中 job 独立留存最近 **64 条**，淘汰最旧条目；每条 `{ channel, payload }` 完整 v8 编码不超过 **256 KiB**；窗口总字节预算
   **8 MiB**（条数或字节任一超限都从最旧开始淘汰，所以 256 KiB 的大事件只留 32 条，小事件仍留满 64 条）。超限报
   `EVENT_TOO_LARGE`，拒绝的事件不进入窗口。无人订阅也照常留存。
-- Worker 每条事件编码一次。序列化 Buffer 可能来自共享池，因此只把专属 ArrayBuffer 转移给 Utility；Utility
-  保留这份编码，不将重放数据转移出去。每次投递解码并由 Electron MessagePort 复制，不承诺端到端零拷贝。入队后修改原 payload
-  或某个消费者的副本不影响重放。
+- Worker 将 `node:v8` 编码的事件留给 Bun 池中的重放窗口，快照也在 Bun 池内解码。发往 Node utility 时，Bun 池用 devalue 编码业务值，保留二进制类型及视图关系，再通过 Electron MessagePort 交付。入队后修改原 payload 或某个消费者的副本不影响重放。
 - 每个订阅最多有 64 条未确认投递。超过时停止该订阅并发送 `CLIENT_TOO_SLOW`；快订阅和业务继续。客户端自动尝试一次恢复，若同一连接再次落后则明确失败，业务可主动
   `job.recover()`；不会无限重试或额外积压无界数组。ACK 只代表同步业务回调成功处理该帧，不代表 UI 已绘制。
 - 游标包含 jobId、Utility generation、单调 sequence。新观察没有本地状态时从零重建，不能仅凭保存的 lastSeq

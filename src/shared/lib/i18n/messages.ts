@@ -51,6 +51,10 @@ function toTranslation(node: Messages, locale: Locale): Record<string, unknown> 
 
 const messages: Messages = {
     chat: {
+        newSession: { 'zh-CN': '新对话', en: 'New chat' },
+        sessionRunning: { 'zh-CN': '对话运行中', en: 'Conversation running' },
+        sessionListError: { 'zh-CN': '无法加载会话列表', en: 'Could not load conversations' },
+        newSessionError: { 'zh-CN': '无法开始对话：{{error}}', en: 'Could not start the conversation: {{error}}' },
         mermaid: {
             diagram: { 'zh-CN': 'Mermaid 图表', en: 'Mermaid diagram' },
             loading: { 'zh-CN': '正在绘制图表…', en: 'Rendering diagram…' },
@@ -214,8 +218,6 @@ const messages: Messages = {
             copy: { 'zh-CN': '复制回答', en: 'Copy response' },
             copied: { 'zh-CN': '已复制', en: 'Copied' },
             retry: { 'zh-CN': '重新生成', en: 'Retry response' },
-            helpful: { 'zh-CN': '有帮助', en: 'Helpful' },
-            notHelpful: { 'zh-CN': '没帮助', en: 'Not helpful' },
         },
         citations: {
             title: { 'zh-CN': '来源', en: 'Sources' },

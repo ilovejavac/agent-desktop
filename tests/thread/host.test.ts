@@ -64,6 +64,7 @@ async function fixture(cooperative: boolean, groups = "['a', 'probe']") {
     vm.runInNewContext(built.outputFiles[0].text, {
         module,
         exports: module.exports,
+        process: { env: {} },
         console,
         setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms === 10_000 ? 50 : ms),
         clearTimeout,
@@ -95,7 +96,7 @@ test('all utilities share one application deadline and timeout prevents restart'
     const pending = host.shutdown();
     expect(host.shutdown()).toBe(pending);
     await pending;
-    expect(deadlines).toEqual([10_000]);
+    expect(deadlines).toEqual([12_000]);
     expect(children.every((child) => child.killed)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(children.length).toBe(2);

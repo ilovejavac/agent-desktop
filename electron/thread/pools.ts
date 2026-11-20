@@ -1,7 +1,7 @@
 /**
  * 后台池拓扑。
  *
- * 一个池 = 一个 utilityProcess + 一个 worker 池。多个业务模块可以共用一个池，
+ * 一个池 = 一个 Electron utility 桥接 + 一个 Bun 子进程 + 进程内 worker 线程。多个业务模块可以共用一个池，
  * 它们共享同一个进程和同一批线程——因此**没有进程级隔离**，一个模块崩溃会带走同池的其它模块。
  * 需要独立故障域的模块（例如重计算）单独占一个池。
  *
@@ -13,7 +13,7 @@ export interface PoolConfig {
     minWorkers: number;
     maxWorkers: number;
     /**
-     * 每个 worker 的 V8 堆上限。
+     * V8 运行时可用的每 worker 堆上限，Bun 当前忽略此选项。
      *
      * 不给上限时 V8 按整机内存估算堆大小，RSS 会随一次大任务长期抬升
      * （实测同一个模块 4 个 worker：默认每个 +65MB，限制后 +1.2MB）。
@@ -72,6 +72,7 @@ export const DEFAULT_POOL: PoolConfig = {
 const POOLS: Record<string, PoolConfig> = {
     [SHARED_POOL]: DEFAULT_POOL,
     chatRuntime: { minWorkers: 1, maxWorkers: 1, lazy: true },
+    textFile: { minWorkers: 0, maxWorkers: 1, lazy: true },
     // 着色是低频功能：进程懒启动，常驻 worker 为 0，第一次着色才 fork 进程 + 起 worker；
     // 空闲后 worker 全部回收（进程留着，下次省掉 fork 的 100-300ms）。
     highlight: { minWorkers: 0, maxWorkers: 2, lazy: true, workerLimits: MB(128, 8), reservedForTasks: 0, reservedForPlain: 0 },
@@ -85,6 +86,7 @@ const POOLS: Record<string, PoolConfig> = {
 /** 模块 → 池。没有列出的模块进共享池。 */
 const MODULE_POOLS: Record<string, string> = {
     chatRuntime: 'chatRuntime',
+    textFile: 'textFile',
     // 着色单独成池：tokens() 是普通调用，且每个 worker 会缓存一份 Shiki。
     // 放进 shared 会被多个常驻 worker 各加载一份，内存反而更高。
     highlight: 'highlight',
@@ -105,7 +107,7 @@ export function poolIdsFor(moduleNames: readonly string[]): string[] {
     return [...new Set(moduleNames.map(poolIdFor))].sort();
 }
 
-/** 某个池承载哪些模块。utility 用它来校验事件频道归属。 */
+/** 某个池承载哪些模块。Bun 池用它来校验事件频道归属。 */
 export function groupsOfPool(poolId: string, moduleNames: readonly string[]): string[] {
     return moduleNames.filter((name) => poolIdFor(name) === poolId);
 }

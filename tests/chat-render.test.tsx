@@ -15,9 +15,36 @@ function messageMarkup(html: string) {
     return html.match(/<article\b[\s\S]*?<\/article>/g)?.join('') ?? '';
 }
 
+function toolGroupTitle(chat: ChatSession) {
+    const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
+    return html
+        .split('data-slot="chat-tool-group"')[1]
+        ?.split('</button>')[0]
+        ?.match(/title="([^"]+)"/)?.[1];
+}
+
 const toolCall = (id: string, name: string): ChatContent => ({ type: 'toolCall', id, name, arguments: { path: `${id}.txt` } });
 
-test('completed intermediate text has no feedback while the agent continues using tools', () => {
+test('local text attachments render as filenames both live and after restoring history', () => {
+    const filename = 'pasted-text-650e8400-e29b-41d4-a716-446655440000.txt';
+    const path = `/Users/tester/Library/Application Support/wali/json/chat-attachments/${filename}`;
+    const user = { role: 'user' as const, content: path };
+    const session = new ChatSession();
+    session.receive({ type: 'agent_start' });
+    session.receive({ type: 'message_start', message: user });
+    const render = (chat: ChatSession) => renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
+    const live = render(session);
+    expect(live).toContain(`data-navigation-label="${filename}"`);
+    expect(messageMarkup(live)).toContain(`title="${path}"`);
+
+    const reopened = new ChatSession();
+    reopened.loadHistory([{ startedAt: 1, endedAt: 2, status: 'complete', user, turns: [{ messages: [] }] }]);
+    const restored = render(reopened);
+    expect(restored).toContain(`data-navigation-label="${filename}"`);
+    expect(messageMarkup(restored)).toContain(`title="${path}"`);
+});
+
+test('completed intermediate text has no copy action while the agent continues using tools', () => {
     const chat = new ChatSession(() => 0);
     chat.receive({ type: 'turn_start' });
     chat.receive({
@@ -29,11 +56,10 @@ test('completed intermediate text has no feedback while the agent continues usin
     });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     expect(html).toContain('I&#x27;ll explore the project structure first.');
-    expect(html).not.toContain('beui.streamingResponse.helpful');
-    expect(html).not.toContain('beui.streamingResponse.notHelpful');
+    expect(html).not.toContain('beui.streamingResponse.copy');
 });
 
-test('only the last text block of each completed exchange offers feedback', () => {
+test('only the last text block of each completed exchange offers a copy button without feedback', () => {
     const chat = new ChatSession(() => 0);
     for (const run of [1, 2]) {
         chat.receive({ type: 'agent_start' });
@@ -59,11 +85,10 @@ test('only the last text block of each completed exchange offers feedback', () =
     const exchanges = html.split('data-slot="chat-exchange"').slice(1);
     expect(exchanges).toHaveLength(2);
     for (const exchange of exchanges) {
-        expect(exchange.match(/aria-label="beui.streamingResponse.helpful"/g)).toHaveLength(1);
-        expect(exchange.match(/aria-label="beui.streamingResponse.notHelpful"/g)).toHaveLength(1);
-        expect(exchange.indexOf('beui.streamingResponse.helpful')).toBeGreaterThan(exchange.indexOf('最终正文'));
+        expect(exchange.match(/aria-label="beui\.streamingResponse\.\w+"/g)).toEqual(['aria-label="beui.streamingResponse.copy"']);
+        expect(exchange.indexOf('beui.streamingResponse.copy')).toBeGreaterThan(exchange.indexOf('最终正文'));
         const history = exchange.slice(0, exchange.indexOf('data-slot="chat-final-answer"'));
-        expect(history).not.toContain('beui.streamingResponse.helpful');
+        expect(history).not.toContain('beui.streamingResponse.copy');
     }
 });
 
@@ -100,7 +125,7 @@ test('historical multi-turn exchanges retain their navigation and details while 
     expect(historical).toContain('data-navigation-label="历史提问1"');
     expect(historical).toContain('data-navigation-label="历史提问2"');
     expect(historical).not.toContain('data-slot="chat-run-loading"');
-    expect(historical.match(/aria-label="beui.streamingResponse.helpful"/g)).toHaveLength(2);
+    expect(historical.match(/aria-label="beui.streamingResponse.copy"/g)).toHaveLength(2);
     for (const id of [1, 2]) {
         expect(historical).toContain(`历史思考${id}`);
         expect(historical).toContain(`文件内容${id}`);
@@ -111,7 +136,10 @@ test('historical multi-turn exchanges retain their navigation and details while 
     session.receive({ type: 'turn_start' });
     session.receive({ type: 'message_end', message: { role: 'user', content: '新的提问' } });
     session.receive({ type: 'message_start', message: { role: 'assistant', content: [] } });
-    session.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '正在流式回答' } });
+    session.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '正在流式回答' },
+    });
     const live = render();
     expect(live.match(/data-slot="chat-exchange"/g)).toHaveLength(3);
     expect(live.match(/data-slot="chat-run-history"/g)).toHaveLength(2);
@@ -172,7 +200,7 @@ test('tool command titles render as static text without blur or rolling transfor
     }
 });
 
-test('completed tools and their group stay collapsed with ordered operations and retained output', () => {
+test('completed tools and their group stay collapsed with an execution summary and ordered output', () => {
     const chat = new ChatSession();
     chat.receive({ type: 'turn_start' });
     chat.receive({
@@ -186,15 +214,73 @@ test('completed tools and their group stay collapsed with ordered operations and
     for (const id of ['read-1', 'search-1', 'write-1']) {
         chat.receive({ type: 'tool_execution_end', toolCallId: id, result: { content: [{ type: 'text', text: `${id}输出` }] } });
     }
+    chat.receive({ type: 'turn_start' });
+    chat.receive({ type: 'message_end', message: { role: 'assistant', content: '完成回答' } });
+    chat.receive({ type: 'done' });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     expect(html.match(/data-slot="chat-tool-group"/g)).toHaveLength(1);
-    expect(html).toContain('读取了文件、搜索了 Web、编辑了文件');
-    expect(html.slice(html.indexOf('data-slot="chat-tool-group"'), html.indexOf('</button>', html.indexOf('data-slot="chat-tool-group"')))).not.toContain('lucide-chevron');
+    expect(toolGroupTitle(chat)).toBe('执行了工具');
+    expect(
+        html.slice(html.indexOf('data-slot="chat-tool-group"'), html.indexOf('</button>', html.indexOf('data-slot="chat-tool-group"'))),
+    ).not.toContain('lucide-chevron');
     expect(html).not.toContain('次工具调用');
     const group = html.slice(html.indexOf('data-slot="chat-tool-group"'));
     expect([...group.matchAll(/<button\b[^>]*aria-expanded="([^"]+)"/g)].map((toggle) => toggle[1])).toEqual(Array(4).fill('false'));
     expect(group.indexOf('read-1输出')).toBeLessThan(group.indexOf('search-1输出'));
     expect(group.indexOf('search-1输出')).toBeLessThan(group.indexOf('write-1输出'));
+});
+
+for (const nextContent of ['thinking', 'text'] as const) {
+    test(`fast tool groups retain the last command until the next ${nextContent} appears`, () => {
+        const chat = new ChatSession();
+        chat.receive({ type: 'turn_start' });
+        chat.receive({
+            type: 'message_end',
+            message: {
+                role: 'assistant',
+                content: [
+                    { type: 'toolCall', id: 'first', name: 'bash', arguments: { command: 'pwd' } },
+                    { type: 'toolCall', id: 'last', name: 'bash', arguments: { command: 'git status --short' } },
+                ],
+            },
+        });
+        chat.receive({ type: 'tool_execution_end', toolCallId: 'first' });
+        expect(toolGroupTitle(chat)).toBe('执行了 pwd');
+        chat.receive({ type: 'tool_execution_start', toolCallId: 'last' });
+        expect(toolGroupTitle(chat)).toBe('正在运行 git status --short');
+        chat.receive({ type: 'tool_execution_end', toolCallId: 'last' });
+        expect(toolGroupTitle(chat)).toBe('执行了 git status --short');
+
+        chat.receive({ type: 'turn_end' });
+        chat.receive({ type: 'turn_start' });
+        chat.receive({ type: 'message_start', message: { role: 'assistant', content: [] } });
+        chat.receive({ type: 'message_update', assistantMessageEvent: { type: `${nextContent}_start`, contentIndex: 0 } });
+        expect(toolGroupTitle(chat)).toBe('执行了 git status --short');
+
+        chat.receive({ type: 'message_update', assistantMessageEvent: { type: `${nextContent}_delta`, contentIndex: 0, delta: ' ' } });
+        expect(toolGroupTitle(chat)).toBe('执行了 git status --short');
+
+        chat.receive({ type: 'message_update', assistantMessageEvent: { type: `${nextContent}_delta`, contentIndex: 0, delta: '下一步' } });
+        expect(toolGroupTitle(chat)).toBe('执行了工具');
+    });
+}
+
+test('parallel tools retain the last command to finish even after ordered results and settlement', () => {
+    const chat = new ChatSession();
+    chat.receive({ type: 'turn_start' });
+    chat.receive({
+        type: 'message_end',
+        message: { role: 'assistant', content: [toolCall('read', 'read_file'), toolCall('write', 'write_file')] },
+    });
+    for (const id of ['read', 'write']) chat.receive({ type: 'tool_execution_start', toolCallId: id });
+    chat.receive({ type: 'tool_execution_end', toolCallId: 'write' });
+    chat.receive({ type: 'tool_execution_end', toolCallId: 'read' });
+    for (const id of ['read', 'write']) {
+        chat.receive({ type: 'message_end', message: { role: 'toolResult', toolCallId: id, content: `${id}输出` } });
+    }
+    expect(toolGroupTitle(chat)).toBe('执行了 read_file');
+    chat.receive({ type: 'done' });
+    expect(toolGroupTitle(chat)).toBe('执行了 read_file');
 });
 
 test('a single completed tool stays collapsed without a group', () => {
@@ -304,7 +390,7 @@ test('a streaming tool group keeps live output and failure status available in i
     expect(settled.slice(settled.indexOf('data-slot="chat-tool-group"')).match(/<button\b[^>]*>/)?.[0]).toContain('aria-expanded="false"');
 });
 
-test('shows beUI agent progress before the first delta and switches to this question elapsed time on completion', () => {
+test('shows text-only agent progress before the first delta and elapsed time on completion', () => {
     let now = 1_000;
     const chat = new ChatSession(() => now);
     const render = () => renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
@@ -312,7 +398,7 @@ test('shows beUI agent progress before the first delta and switches to this ques
     const pending = render();
     expect(pending).toContain('data-slot="chat-run-loading"');
     expect(pending).toContain('aria-label="准备中"');
-    expect(pending).toContain('translateY(-6.4px)'); // beUI comet head and trailing dots.
+    expect(pending).not.toContain('translateY(-6.4px)');
     expect(pending).not.toContain('grid-cols-3');
     expect(pending).toContain('data-slot="chat-activity-text"');
     expect(pending).toContain('grid overflow-hidden text-left'); // Shared surface for every randomly selected effect.
@@ -353,8 +439,12 @@ test('shows beUI agent progress before the first delta and switches to this ques
 
 test('formats completed duration at minute and hour boundaries', () => {
     for (const [seconds, duration] of [
-        [59, '59秒'], [60, '1分 0秒'], [3599, '59分 59秒'],
-        [3600, '1小时 0分 0秒'], [3723, '1小时 2分 3秒'], [90061, '25小时 1分 1秒'],
+        [59, '59秒'],
+        [60, '1分 0秒'],
+        [3599, '59分 59秒'],
+        [3600, '1小时 0分 0秒'],
+        [3723, '1小时 2分 3秒'],
+        [90061, '25小时 1分 1秒'],
     ] as const) {
         let now = 0;
         const chat = new ChatSession(() => now);
@@ -390,7 +480,7 @@ test('agent loading label follows events through thinking, tools, answer prepara
     chat.receive({ type: 'turn_start' });
     chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start', contentIndex: 0 } });
     expectLabel('思考中');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0, content: '先搜索' } });
+    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
     expectLabel('准备回答');
     chat.receive({
         type: 'message_update',
@@ -408,7 +498,10 @@ test('agent loading label follows events through thinking, tools, answer prepara
     expectLabel('准备回答');
     chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } });
     expectLabel('准备回答');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '先解释' } });
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '先解释' },
+    });
     expectLabel('正在回答');
     chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start', contentIndex: 1 } });
     expectLabel('思考中');
@@ -423,9 +516,12 @@ test('agent loading label follows events through thinking, tools, answer prepara
     chat.receive({ type: 'tool_execution_start', toolCallId: 'shell', toolName: 'bash' });
     expectLabel('运行命令中');
     chat.receive({ type: 'tool_execution_end', toolCallId: 'shell', result: { content: [] } });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: '最后回答' } });
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: '最后回答' },
+    });
     expectLabel('正在回答');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_end', contentIndex: 2, content: '最后回答' } });
+    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_end', contentIndex: 2 } });
     expectLabel('正在收尾');
     chat.receive({ type: 'done' });
     expect(renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />)).not.toContain('data-slot="chat-run-loading"');
@@ -441,13 +537,24 @@ test('intermediate thinking completion never displays a fake zero-second run dur
     expect(html).not.toContain('beui.agentActivity.summary.thoughtFor');
 });
 
-test('thinking defaults to collapsed while streaming and after completion without a waiting period', () => {
+test('thinking stays visible while streaming and collapses as soon as thinking ends', () => {
     const chat = new ChatSession();
     chat.receive({ type: 'turn_start' });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '正在思考' } });
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '正在思考' },
+    });
     const streaming = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
-    expect(streaming.match(/<div data-state="working" data-content="text"[\s\S]*?<\/button>/)?.[0]).toContain('aria-expanded="false"');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0, content: '刚完成的思考内容' } });
+    const thinkingStart = streaming.indexOf('data-state="working" data-content="text"');
+    expect(thinkingStart).toBeGreaterThan(-1);
+    const liveThinking = streaming.slice(thinkingStart);
+    expect(liveThinking.match(/role="region"[^>]+/)?.[0]).toContain('aria-hidden="false"');
+    expect(liveThinking).toContain('正在思考');
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '，刚完成的思考内容' },
+    });
+    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
     chat.receive({ type: 'tool_execution_start', toolCallId: 'next-tool', toolName: 'read_file' });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     const thinking = html.match(/<div data-state="(?:open|closed)" data-content="text"[\s\S]*?<\/button>/)?.[0];
@@ -579,7 +686,7 @@ test('a final turn without text never promotes an earlier answer to final', () =
     expect(html).not.toContain('data-slot="chat-final-answer"');
     expect(html).toContain('中间说明');
     expect(html).toContain('最后思考');
-    expect(html).not.toContain('beui.streamingResponse.helpful');
+    expect(html).not.toContain('beui.streamingResponse.copy');
 });
 
 test('failed and cancelled runs keep partial content visible', () => {
@@ -594,7 +701,7 @@ test('failed and cancelled runs keep partial content visible', () => {
         const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
         expect(html).not.toContain('data-slot="chat-run-history"');
         expect(html).toContain('未完成的回答');
-        expect(html).not.toContain('beui.streamingResponse.helpful');
+        expect(html).not.toContain('beui.streamingResponse.copy');
         expect(chat.getSnapshot().runs[0]).toMatchObject({ endedAt: 0, status: aborted ? 'cancelled' : 'error' });
     }
 });
@@ -643,10 +750,13 @@ test('renders each serial phase before the source has finished and retains previ
     chat.receive({ type: 'agent_start' });
     chat.receive({ type: 'turn_start' });
     chat.receive({ type: 'message_start', message: { role: 'assistant', timestamp: 1, content: [] } });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '正在检查唯一问题' } });
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '正在检查唯一问题' },
+    });
     expect(render()).toContain('正在检查唯一问题');
     expect(chat.getSnapshot().status).toBe('running');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0, content: '正在检查唯一问题' } });
+    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
     chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 1, id: 'a', toolName: 'bash' } });
     chat.receive({ type: 'tool_execution_update', toolCallId: 'a', partialResult: { content: [{ type: 'text', text: '即时工具输出' }] } });
     expect(render()).toContain('即时工具输出');
@@ -659,7 +769,10 @@ test('renders each serial phase before the source has finished and retains previ
     chat.receive({ type: 'turn_end', stopReason: 'toolUse' });
     chat.receive({ type: 'turn_start' });
     chat.receive({ type: 'message_start', message: { role: 'assistant', timestamp: 2, content: [] } });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '回答还未完成' } });
+    chat.receive({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '回答还未完成' },
+    });
     const html = render();
     expect(html).toContain('回答还未完成');
     const messages = messageMarkup(html);
@@ -681,7 +794,7 @@ test('renders Markdown headings, inline code, lists, links and tables in assista
         '# 示例\n\n**重点**与 `value`\n\n- 一\n- 二\n\n[文档](https://example.com)\n\n| 列 | 值 |\n| --- | --- |\n| A | B |',
     );
     expect(html).toContain('<h1');
-    expect(html).toContain('<strong>重点</strong>');
+    expect(html).toMatch(/<strong>(?:<span>)?重点(?:<\/span>)?<\/strong>/);
     expect(html).toContain('<code>value</code>');
     expect(html).toContain('<ul>');
     expect(html).toContain('href="https://example.com"');
@@ -690,7 +803,7 @@ test('renders Markdown headings, inline code, lists, links and tables in assista
 
 test('Markdown links have explicit blue styling and distinguishable focus states', () => {
     const html = messageMarkup(renderAnswer('[文档](https://example.com) 和 [源码](./src/main.tsx)', true));
-    const links = [...html.matchAll(/<a\b[^>]*>/g)].map(match => match[0]);
+    const links = [...html.matchAll(/<a\b[^>]*>/g)].map((match) => match[0]);
     expect(links).toHaveLength(2);
     for (const link of links) {
         expect(link).toContain('text-blue-600');
@@ -734,7 +847,9 @@ test('incomplete streamed math stays readable and renders once its delimiter arr
 });
 
 test('invalid math does not break the answer and math commands cannot inject links or HTML', () => {
-    const html = messageMarkup(renderAnswer('$\\frac{1}{$ 后续正文\n\n$\\href{javascript:alert(1)}{点击}$\n\n<img src=x onerror=alert(1)>', true));
+    const html = messageMarkup(
+        renderAnswer('$\\frac{1}{$ 后续正文\n\n$\\href{javascript:alert(1)}{点击}$\n\n<img src=x onerror=alert(1)>', true),
+    );
     expect(html).toContain('后续正文');
     expect(html).toContain('katex-error');
     expect(html).not.toContain('href="javascript:');

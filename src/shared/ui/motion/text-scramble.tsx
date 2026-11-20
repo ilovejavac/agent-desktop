@@ -17,21 +17,21 @@ export interface TextScrambleProps {
     duration?: number;
     /** Characters sampled while unresolved positions are scrambling. */
     glyphs?: string;
+    animateInitial?: boolean;
     className?: string;
     style?: CSSProperties;
 }
 
 /** Character scramble that resolves to `text` and respects reduced motion. */
-export function TextScramble({ text, duration, glyphs = DEFAULT_GLYPHS, className, style }: TextScrambleProps) {
+export function TextScramble({ text, duration, glyphs = DEFAULT_GLYPHS, animateInitial = false, className, style }: TextScrambleProps) {
     const reduce = useReducedMotion() ?? false;
-    const [display, setDisplay] = useState(text);
+    const [display, setDisplay] = useState(animateInitial && !reduce ? '' : text);
     const mounted = useRef(false);
 
     useEffect(() => {
         if (!mounted.current) {
             mounted.current = true;
-            setDisplay(text);
-            return;
+            if (!animateInitial) return;
         }
 
         if (reduce || !glyphs) {
@@ -69,7 +69,7 @@ export function TextScramble({ text, duration, glyphs = DEFAULT_GLYPHS, classNam
 
         frame = requestAnimationFrame(animate);
         return () => cancelAnimationFrame(frame);
-    }, [duration, glyphs, reduce, text]);
+    }, [animateInitial, duration, glyphs, reduce, text]);
 
     return (
         <span className={cn('inline-block whitespace-pre', className)} style={style}>

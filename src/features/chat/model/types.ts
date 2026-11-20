@@ -6,6 +6,7 @@ export type {
     ChatContentType,
     ChatEvent,
     ChatEventType,
+    ChatMessageEnd,
     ChatMessageRole,
     ChatStopReason,
     ChatToolCall,
@@ -35,6 +36,7 @@ export interface ChatToolBlock {
     argumentsText: string;
     output: string;
     status: 'pending' | 'running' | 'success' | 'error' | 'cancelled';
+    completionOrder?: number;
     durationMs?: number;
 }
 
@@ -57,6 +59,7 @@ export interface ChatState {
     turn: number;
     nextMessage: number;
     runStart: number;
+    toolCompletionSequence?: number;
     activeMessageId?: string;
     activity?: ChatActivity;
 }

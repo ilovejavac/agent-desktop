@@ -4,6 +4,7 @@ import type {
     ChatContent,
     ChatEvent,
     ChatMessage,
+    ChatMessageEnd,
     ChatState,
     ChatToolBlock,
     ChatToolResult,
@@ -37,7 +38,7 @@ function editMessage(state: ChatState, id: string): ChatMessage {
     return (state.messages[index] = { ...message, blocks: message.blocks.map((block) => ({ ...block })) });
 }
 
-function wireId(message: ChatWireMessage): string | undefined {
+function wireId(message: ChatMessageEnd | ChatWireMessage): string | undefined {
     // Providers may attach responseId only at message_end; timestamp stays stable.
     return message.timestamp === undefined ? message.responseId : `${message.role}:${message.timestamp}`;
 }
@@ -52,6 +53,14 @@ function assistantMessage(state: ChatState): ChatMessage {
 
 function toolBlock(index: number, id: string, name = ''): ChatToolBlock {
     return { type: 'tool', index, toolCallId: id, name, argumentsText: '', output: '', status: 'pending' };
+}
+
+function completeTool(state: ChatState, tool: ChatToolBlock, isError?: boolean): void {
+    tool.status = isError ? 'error' : 'success';
+    if (tool.completionOrder === undefined) {
+        state.toolCompletionSequence = (state.toolCompletionSequence ?? 0) + 1;
+        tool.completionOrder = state.toolCompletionSequence;
+    }
 }
 
 function resultText(result: ChatToolResult): string {
@@ -154,24 +163,29 @@ function reduceContentEvent(previous: ChatState, event: ChatEvent, now: () => nu
             if (wire.role === 'toolResult') {
                 if (!wire.toolCallId) return previous;
                 const tool = findTool(state, wire.toolCallId, wire.toolName);
-                tool.output = resultText({
-                    content: typeof wire.content === 'string' ? [{ type: 'text', text: wire.content }] : wire.content,
-                });
+                if (wire.content !== undefined) {
+                    tool.output = resultText({
+                        content: typeof wire.content === 'string' ? [{ type: 'text', text: wire.content }] : wire.content,
+                    });
+                }
                 tool.name = wire.toolName ?? tool.name;
                 tool.durationMs = wire.durationMs ?? tool.durationMs;
-                if (ended) tool.status = wire.isError ? 'error' : 'success';
+                if (ended) completeTool(state, tool, wire.isError);
                 return state;
             }
             const key = wireId(wire);
-            const existing = key
-                ? state.messages.slice(state.runStart).find((message) => message.wireId === key)
-                : state.messages.find((message) => message.id === state.activeMessageId && message.role === wire.role);
+            const active = state.messages.find((message) => message.id === state.activeMessageId && message.role === wire.role);
+            const existing =
+                (key && state.messages.slice(state.runStart).find((message) => message.wireId === key)) ||
+                (active && (!key || (ended && !active.wireId && active.status === 'streaming')) ? active : undefined);
             const message = existing ? editMessage(state, existing.id) : newMessage(state, wire.role, key);
             const status =
                 wire.stopReason === 'error' ? 'error' : wire.stopReason === 'aborted' ? 'cancelled' : ended ? 'complete' : 'streaming';
             message.status = status;
+            message.wireId ??= key;
             message.error = wire.errorMessage;
-            message.blocks = snapshotBlocks(wire.content, message.blocks, status);
+            if (wire.content !== undefined) message.blocks = snapshotBlocks(wire.content, message.blocks, status);
+            else for (const block of message.blocks) if (block.type !== 'tool') block.status = status;
             state.activeMessageId = message.id;
             if (status === 'error') state.error = wire.errorMessage ?? 'Assistant message failed';
             return state;
@@ -202,11 +216,10 @@ function reduceContentEvent(previous: ChatState, event: ChatEvent, now: () => nu
                     block = { type, index, text: '', status: 'streaming' };
                     message.blocks.push(block);
                 }
-                if (update.type.endsWith('_delta')) block.text += update.delta ?? '';
-                if (update.type.endsWith('_end')) {
-                    block.text = update.content ?? block.text;
-                    block.status = 'complete';
-                }
+                // Each delta belongs to this assistant message and contentIndex.
+                // Starts may carry redacted thinking; ends only mark completion.
+                if (!update.type.endsWith('_end')) block.text += update.delta ?? '';
+                if (update.type.endsWith('_end')) block.status = 'complete';
             }
             message.blocks.sort((a, b) => a.index - b.index);
             return state;
@@ -224,7 +237,8 @@ function reduceContentEvent(previous: ChatState, event: ChatEvent, now: () => nu
             const result = event.type === 'tool_execution_end' ? event.result : event.partialResult;
             if (result) tool.output = resultText(result);
             tool.durationMs = event.durationMs ?? tool.durationMs;
-            tool.status = event.type === 'tool_execution_end' ? (event.isError ? 'error' : 'success') : 'running';
+            if (event.type === 'tool_execution_end') completeTool(state, tool, event.isError);
+            else tool.status = 'running';
             return state;
         }
         case 'turn_end':

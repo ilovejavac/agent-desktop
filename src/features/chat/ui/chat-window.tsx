@@ -1,9 +1,8 @@
 import { useId, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, FileText } from 'lucide-react';
 import { AgentActivity } from '@/shared/ui/agents/agent-activity';
 import { AgentDisclosure } from '@/shared/ui/agents/agent-disclosure.tsx';
 import { ReasoningText } from '@/shared/ui/agents/loading-states/reasoning-text.tsx';
-import { Loader } from '@/shared/ui/motion/loader.tsx';
 import {
     Message,
     MessageBubble,
@@ -16,23 +15,22 @@ import { StreamingResponse } from '@/shared/ui/agents/streaming-response.tsx';
 import { ToolResult } from '@/shared/ui/agents/tool-result.tsx';
 import type { ChatActivity, ChatBlock, ChatMessage, ChatRun, ChatState, ChatTextBlock } from '../model/types.ts';
 import { activityLabel, activityPhrases } from '../model/activity.ts';
+import { inputAttachmentFilename } from '../model/input-attachment.ts';
 import { ChatMarkdown } from './chat-markdown.tsx';
-import { ChatToolGroup, groupConsecutiveTools, toolTitle, type ToolGroups } from './chat-tool-group.tsx';
+import { ChatToolGroup, groupConsecutiveTools, type ToolGroups, toolTitle } from './chat-tool-group.tsx';
 
 function ChatThinkingBlock({ block }: { block: ChatTextBlock }) {
-    const [open, setOpen] = useState(false);
+    const working = block.status === 'streaming';
     return (
         <AgentActivity
             items={[{ id: String(block.index), type: 'text', content: <span className="whitespace-pre-wrap">{block.text}</span> }]}
             contentType="text"
-            status={block.status === 'streaming' ? 'working' : 'complete'}
+            status={working ? 'working' : 'complete'}
             summary="思考"
-            open={open}
-            onOpenChange={setOpen}
             animateHeight
-            maxHeight={120}
-            className="[&>button]:h-6 [&>div[role=status]]:h-6"
-            contentClassName="py-1"
+            maxHeight={working ? 20 : 120}
+            className={`[&>button]:h-6 [&>div[role=status]]:h-6 ${working ? '[&>div[role=region]>div]:[mask-image:none]' : ''}`}
+            contentClassName={working ? 'py-0 [&>div>div]:py-0' : 'py-1'}
         />
     );
 }
@@ -75,45 +73,53 @@ function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; sh
 
 const textOf = (message: ChatMessage) => message.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('');
 
-function ChatMessageRow({
-    message,
-    toolGroups,
-    actionBlock,
-}: {
-    message: ChatMessage;
-    toolGroups?: ToolGroups;
-    actionBlock?: ChatBlock;
-}) {
+function userNavigationLabel(message: ChatMessage): string {
+    const text = textOf(message);
+    return inputAttachmentFilename(text) ?? text;
+}
+
+function ChatUserContent({ message }: { message: ChatMessage }) {
+    const text = textOf(message);
+    const filename = inputAttachmentFilename(text);
+    if (!filename) return <div className="whitespace-pre-wrap break-words">{text}</div>;
+    return (
+        <div className="flex min-w-0 items-start gap-2" title={text}>
+            <FileText aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0">
+                <span className="block break-words font-medium">{filename}</span>
+                <span className="block truncate text-xs text-muted-foreground">{text}</span>
+            </span>
+        </div>
+    );
+}
+
+function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMessage; toolGroups?: ToolGroups; actionBlock?: ChatBlock }) {
     return (
         <Message from={message.role} data-turn={message.turn}>
             <MessageContent className="min-w-0 w-full">
                 {message.role === 'user' ? (
-                    <MessageBubble variant="solid">
+                    <MessageBubble variant="soft">
                         <MessageBubbleContent>
-                            <div className="whitespace-pre-wrap break-words">{textOf(message)}</div>
+                            <ChatUserContent message={message} />
                         </MessageBubbleContent>
                     </MessageBubble>
                 ) : (
-                    <div className="w-full space-y-1">
+                    <div className="w-full space-y-1.5">
                         {message.blocks.map((block) => {
                             if (block.type === 'tool' && toolGroups) {
-                                const tools = toolGroups.get(block);
-                                if (!tools) return null; // This call belongs to an earlier group's disclosure.
-                                if (tools.length > 1)
+                                const group = toolGroups.get(block);
+                                if (!group) return null; // This call belongs to an earlier group's disclosure.
+                                if (group.tools.length > 1)
                                     return (
-                                        <ChatToolGroup key={block.toolCallId} tools={tools}>
-                                            {tools.map((tool) => (
+                                        <ChatToolGroup key={block.toolCallId} group={group}>
+                                            {group.tools.map((tool) => (
                                                 <ChatContentBlock key={tool.toolCallId} block={tool} />
                                             ))}
                                         </ChatToolGroup>
                                     );
                             }
                             return (
-                                <ChatContentBlock
-                                    key={`${block.index}:${block.type}`}
-                                    block={block}
-                                    showActions={block === actionBlock}
-                                />
+                                <ChatContentBlock key={`${block.index}:${block.type}`} block={block} showActions={block === actionBlock} />
                             );
                         })}
                         {message.error && (
@@ -149,17 +155,19 @@ function ChatAssistantMessages({
 function ChatRunLoading({ activity }: { activity?: ChatActivity }) {
     return (
         <div data-slot="chat-run-loading" className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
-            <span role="status" aria-label={activityLabel(activity)} className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-                <span aria-hidden="true"><Loader variant="comet" size={16} speed={1.2} className="text-muted-foreground" /></span>
+            <span
+                role="status"
+                aria-label={activityLabel(activity)}
+                className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                 <span data-slot="chat-activity-text" className="font-medium">
-                        <ReasoningText
-                            phrases={activityPhrases(activity)}
-                            variant="random"
-                            shuffle
-                            interval={2600}
-                            indicator={<span />}
-                            className="[&>span:first-child]:hidden"
-                        />
+                    <ReasoningText
+                        phrases={activityPhrases(activity)}
+                        variant="random"
+                        shuffle
+                        interval={3600}
+                        indicator={<span />}
+                        className="[&>span:first-child]:hidden"
+                    />
                 </span>
             </span>
         </div>
@@ -194,9 +202,12 @@ function ChatRunContent({ messages, run, activity }: { messages: ChatMessage[]; 
         : [];
     const actionBlock = answers.at(-1)?.blocks.at(-1);
     const seconds = run ? Math.max(0, Math.floor(((run.endedAt ?? run.startedAt) - run.startedAt) / 1000)) : 0;
-    const duration = seconds < 60 ? `${seconds}秒`
-        : seconds < 3600 ? `${Math.floor(seconds / 60)}分 ${seconds % 60}秒`
-        : `${Math.floor(seconds / 3600)}小时 ${Math.floor(seconds % 3600 / 60)}分 ${seconds % 60}秒`;
+    const duration =
+        seconds < 60
+            ? `${seconds}秒`
+            : seconds < 3600
+              ? `${Math.floor(seconds / 60)}分 ${seconds % 60}秒`
+              : `${Math.floor(seconds / 3600)}小时 ${Math.floor((seconds % 3600) / 60)}分 ${seconds % 60}秒`;
 
     return (
         <>
@@ -277,7 +288,7 @@ export function ChatWindow({ state }: { state: ChatState }) {
                         <div
                             key={run ? `run:${run.startMessage}:${run.startedAt}` : messages[0].id}
                             data-slot="chat-exchange"
-                            data-navigation-label={messages[0]?.role === 'user' ? textOf(messages[0]) : 'Agent'}
+                            data-navigation-label={messages[0]?.role === 'user' ? userNavigationLabel(messages[0]) : 'Agent'}
                             data-navigation-description={
                                 [...messages]
                                     .reverse()

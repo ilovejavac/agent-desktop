@@ -9,6 +9,8 @@ export class ChatSession {
     private state = createChatState();
     private listeners = new Set<() => void>();
     private controller?: AbortController;
+    private historyLoad?: Promise<void>;
+    private historyLoaded = false;
     private scheduled = false;
 
     getSnapshot = (): ChatState => this.state;
@@ -19,7 +21,25 @@ export class ChatSession {
         };
     };
 
-    private publish(state: ChatState): void {
+    restoreHistory = (load: () => Promise<ChatHistoryRun[]>, refresh = false): Promise<void> => {
+        if (this.controller || this.state.status === 'running') return Promise.resolve();
+        if (this.historyLoad) return this.historyLoad;
+        if (!refresh && (this.historyLoaded || this.state.runs.length || this.state.messages.length)) return Promise.resolve();
+        const previous = this.state;
+        this.historyLoad = Promise.resolve()
+            .then(load)
+            .then((history) => {
+                if (this.state !== previous || this.controller) return;
+                this.publish(createHistoryState(history));
+                this.historyLoaded = true;
+            })
+            .finally(() => {
+                this.historyLoad = undefined;
+            });
+        return this.historyLoad;
+    };
+
+    publish(state: ChatState): void {
         if (state === this.state) return;
         this.state = state;
         if (this.scheduled || !this.listeners.size) return;

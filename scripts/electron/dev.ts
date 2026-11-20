@@ -114,6 +114,7 @@ function startElectron(): void {
         env: {
             ...process.env,
             VITE_DEV_SERVER_URL: DEV_SERVER_URL,
+            WALI_BUN_EXECUTABLE: process.execPath,
             // 主进程 console.log 透到终端（不加的话只有渲染层日志可见）
             ELECTRON_ENABLE_LOGGING: '1',
         },

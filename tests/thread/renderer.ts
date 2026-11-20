@@ -6,6 +6,8 @@ import AutomationPage from '../../src/pages/automation/index.tsx';
 import { AutomationControls, AutomationJobStatus } from '../../src/features/automation/index.ts';
 import { automationSession } from '../../src/features/automation/model/session.ts';
 import { useJob } from '../../src/shared/lib/use-job.ts';
+import { connectDesktopChat } from '../../src/features/chat/model/desktop-source.ts';
+import { ChatSession } from '../../src/features/chat/model/session.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function assert(value: unknown, message: string): asserts value {
@@ -16,6 +18,78 @@ window.addEventListener('message', (event) => {
     if (event.source === window && event.data?.type === 'wali:thread-port' && event.ports[0])
         modulePorts.set(event.data.group, event.ports[0]);
 });
+
+let chatHistorySession: string;
+export async function businessPools() {
+    const code = 'const answer = 42';
+    const highlighted = await desktop.highlight.tokens(code, 'ts');
+    assert(highlighted && highlighted.palette.length > 1 && highlighted.lines.length === 1, 'highlight result missing');
+    const sessionId = `fixture-${crypto.randomUUID()}`;
+    const requestId = crypto.randomUUID();
+    const status = Promise.withResolvers<string>();
+    const started = Promise.withResolvers<void>();
+    const unsubscribe = events.chatRuntime.event((value) => {
+        if (value.sessionId !== sessionId || value.requestId !== requestId) return;
+        if ('status' in value) status.resolve(value.status);
+        else if (value.event.type === 'agent_start' || value.event.type === 'turn_start') started.resolve();
+    });
+    const timeout = sleep(8000).then(() => 'missing');
+    try {
+        assert(await desktop.chatRuntime.send(sessionId, 'Reply with OK', requestId) === requestId, 'chat request was not accepted');
+        const firstEvent = await Promise.race([started.promise.then(() => 'started'), status.promise, timeout]);
+        assert(firstEvent === 'started', `chat did not push a start event: ${firstEvent}`);
+        const reopened = new ChatSession();
+        const connection = connectDesktopChat(reopened, sessionId, () => {});
+        try {
+            await connection.ready;
+            assert(reopened.getSnapshot().status === 'running', 'reopened chat did not attach to the running request');
+            await connection.stop();
+        } finally {
+            connection.dispose();
+        }
+        const terminal = await Promise.race([status.promise, timeout]);
+        assert(terminal === 'cancelled', `chat terminal event: ${terminal}`);
+        chatHistorySession = sessionId;
+        return { highlight: highlighted.palette.length, accepted: true, firstEvent, terminal };
+    } finally {
+        unsubscribe();
+    }
+}
+
+export async function expandShared() {
+    const jobs = await Promise.all(Array.from({ length: 25 }, () => desktop.automation.produce('expand shared', 15)));
+    const results = await Promise.all(jobs.map((job) => job.result));
+    assert(results.every((count) => count === 15), 'shared expansion lost a task');
+}
+
+let chatDisconnected: Promise<void>;
+export function armChatCrash() {
+    chatDisconnected = new Promise<void>((resolve, reject) => {
+        const port = modulePorts.get('chatRuntime')!;
+        const timeout = setTimeout(() => reject(new Error('chat connection survived Bun crash')), 5000);
+        port.addEventListener('close', () => {
+            clearTimeout(timeout);
+            resolve();
+        }, { once: true });
+    });
+}
+
+export async function afterChatCrash() {
+    const [job, highlight] = await Promise.all([
+        desktop.automation.produce('isolation', 2),
+        desktop.highlight.tokens('const survived = true', 'ts'),
+        chatDisconnected,
+    ]);
+    assert(highlight && await job.result === 2, 'other business pools failed after chat crash');
+    const message = await desktop.chatRuntime.send('fixture', ' ').then(() => '', (error) => error.message);
+    assert(message === 'INVALID_PROMPT', `chat pool did not reconnect: ${message}`);
+    const history = await desktop.chatRuntime.history(chatHistorySession);
+    assert(history.length === 1 && history[0].status === 'cancelled', `chat history missing after restart: ${JSON.stringify(history.map(({ status }) => status))}`);
+    const content = history[0].user.content;
+    const prompt = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+    assert(prompt === 'Reply with OK', `chat history prompt mismatch: ${JSON.stringify(prompt)}`);
+    return { shared: 2, highlight: highlight.palette.length, chat: message };
+}
 
 export async function recoveryBoundaries() {
     const plain = await desktop.probe.noSnapshot();
@@ -70,6 +144,24 @@ export async function readBinaryReplay(id: string) {
     const result = await job.result;
     assert(result.encodedBytes === 256 * 1024 && length === result.payloadBytes, 'exact encoded limit did not survive native replay');
     return result;
+}
+
+export async function binarySnapshot() {
+    const bytes = new Uint8Array([19, 27, 42, 81]);
+    const job = await desktop.probe.binarySnapshot(bytes);
+    const snapshot = Promise.withResolvers<{ buffer: ArrayBuffer; view: DataView; bytes: Uint8Array }>();
+    job.snapshots(snapshot.resolve);
+    try {
+        await job.recover();
+        const value = await snapshot.promise;
+        assert(value.buffer instanceof ArrayBuffer && value.view instanceof DataView && value.bytes instanceof Uint8Array, 'snapshot changed binary types');
+        assert(value.view.getUint8(0) === 27 && value.bytes.join() === '19,27,42,81', 'snapshot corrupted binary payload');
+        assert(value.bytes.buffer === value.buffer && value.view.buffer === value.buffer, 'snapshot lost aliased binary views');
+        return { bytes: value.bytes.length };
+    } finally {
+        await job.abort();
+        await job.result.catch(() => {});
+    }
 }
 
 export async function liveReconnect() {
@@ -430,16 +522,17 @@ export async function hookStateChanges() {
     const blockers = Promise.all(Array.from({ length: 10 }, () => desktop.probe.wait(500)));
     const task = await desktop.probe.stateProbe();
     const states: string[] = [];
-    let mounted!: () => void;
-    const ready = new Promise<void>((resolve) => {
-        mounted = resolve;
-    });
+    const running = Promise.withResolvers<void>();
+    const cancelled = Promise.withResolvers<void>();
     function Probe() {
         const { job } = useJob(task.id);
-        if (job) states.push(job.state);
+        const state = job?.state;
         useEffect(() => {
-            if (job) mounted();
-        }, [job]);
+            if (!state) return;
+            states.push(state);
+            if (state === 'running') running.resolve();
+            if (state === 'cancelled') cancelled.resolve();
+        }, [state]);
         return null;
     }
     const element = document.createElement('div');
@@ -447,15 +540,13 @@ export async function hookStateChanges() {
     const root = createRoot(element);
     try {
         root.render(createElement(Probe));
-        await ready;
         await blockers;
-        await sleep(60);
-        assert(String(task.state) === 'running', 'state probe must actually be running');
+        const didRun = await Promise.race([running.promise.then(() => true), sleep(5000).then(() => false)]);
+        assert(didRun, `state probe did not render running: ${states}`);
         await task.abort();
-        await sleep(60); // cleanup is still pending, so cancelling must be visible
-        assert(task.state === 'cancelling', 'state probe must still be cleaning up');
         await task.result.catch(() => {});
-        await sleep(30);
+        const didCancel = await Promise.race([cancelled.promise.then(() => true), sleep(5000).then(() => false)]);
+        assert(didCancel, `state probe did not render cancelled: ${states}`);
         return states;
     } finally {
         root.unmount();

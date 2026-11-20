@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
 import { build } from 'esbuild';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { ipcModulesPlugin } from '../../scripts/electron/ipc-plugin.ts';
 import { scanIpc } from '../../scripts/electron/ipc-scan.ts';
-import { electronWorkerBuildOptions } from '../../scripts/electron/shared.ts';
+import { electronBuildOptions, electronWorkerBuildOptions } from '../../scripts/electron/shared.ts';
 
 test('ordinary browser preview does not require a secure-context UUID API', async () => {
     const result = await build({
@@ -40,66 +38,19 @@ test('renderer agent code does not bundle Shiki', async () => {
     expect(result.outputFiles[0].text).not.toMatch(/createHighlighter|from ["']shiki["']/);
 });
 
-test('built chat runtime loads the agent SDK and exposes a plain send handler', async () => {
-    const result = await build({
-        ...electronWorkerBuildOptions(false),
-        write: false,
-    });
-    const workerOutput = result.outputFiles?.find((file) => file.path.endsWith('.mjs'));
-    expect(workerOutput).toBeDefined();
-
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wali-chat-worker-'));
-    const filename = path.join(directory, 'thread-worker.mjs');
-    fs.writeFileSync(filename, workerOutput!.contents);
-    const node = Bun.which('node');
-    expect(node).toBeString();
-
-    try {
-        const child = Bun.spawnSync({
-            cmd: [
-                node!,
-                '-e',
-                `
-                    const { Worker } = require('node:worker_threads');
-                    const worker = new Worker(process.env.WALI_WORKER_PATH, {
-                        workerData: { group: 'chatRuntime' },
-                        execArgv: [],
-                    });
-                    const timer = setTimeout(async () => {
-                        console.error('worker ready timeout');
-                        await worker.terminate();
-                        process.exit(2);
-                    }, 5000);
-                    worker.on('message', async (message) => {
-                        if (message.kind === 'ready' && !message.tasks.length) {
-                            worker.postMessage({ kind: 'call', id: 1, method: 'send', args: ['session-1', ' '] });
-                            return;
-                        }
-                        clearTimeout(timer);
-                        console.log(JSON.stringify(message));
-                        await worker.terminate();
-                        process.exit(0);
-                    });
-                    worker.once('error', (error) => {
-                        clearTimeout(timer);
-                        console.error(error.stack || error);
-                        process.exit(1);
-                    });
-                `,
-            ],
-            env: { ...process.env, WALI_WORKER_PATH: filename },
-            stdout: 'pipe',
-            stderr: 'pipe',
-        });
-        if (child.exitCode !== 0) {
-            throw new Error(child.stderr.toString() || `node worker exited ${child.exitCode}`);
-        }
-        expect(JSON.parse(child.stdout.toString().trim())).toMatchObject({
-            kind: 'result', id: 1, error: { message: 'INVALID_PROMPT' },
-        });
-    } finally {
-        fs.rmSync(directory, { recursive: true, force: true });
+test('only the Bun worker imports the agent SDK and only the Bun pool owns the scheduler', async () => {
+    const electron = await build({ ...electronBuildOptions(false), write: false });
+    const bun = await build({ ...electronWorkerBuildOptions(false), write: false });
+    const outputs = new Map(Object.entries({ ...electron.metafile!.outputs, ...bun.metafile!.outputs })
+        .map(([file, output]) => [path.basename(file), output]));
+    for (const file of ['main.cjs', 'preload.cjs', 'thread-utility.cjs', 'thread-pool.mjs']) {
+        const output = outputs.get(file)!;
+        expect(output).toBeDefined();
+        expect(output.imports.map(({ path }) => path).join(' ')).not.toMatch(/@wali\/agent-core|@oh-my-pi|\bbun:/);
+        expect(Object.keys(output.inputs).join(' ')).not.toMatch(/@oh-my-pi|chatRuntime\.worker\.ts/);
+        expect(Object.keys(output.inputs).includes('electron/thread/pool.ts')).toBe(file === 'thread-pool.mjs');
     }
+    expect(outputs.get('thread-worker.mjs')?.imports).toContainEqual(expect.objectContaining({ path: '@wali/agent-core', external: true }));
 });
 
 test('chat view delegates HTTP and SSE to the Electron service', async () => {
@@ -130,7 +81,7 @@ test.each(['shared', 'main', 'worker'])('one generated file: %s view contains on
         write: false,
         bundle: true,
         platform: view === 'shared' ? 'browser' : 'node',
-        external: ['electron'],
+        external: ['electron', '@wali/agent-core'],
         alias: { '~': path.resolve('.') },
         plugins: [ipcModulesPlugin()],
     });

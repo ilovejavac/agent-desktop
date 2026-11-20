@@ -59,13 +59,13 @@ dev 下 electron 用单独的用户数据目录（`wali-client-dev`，见 `elect
 
 ## SQLite
 
-项目使用 Electron 内置的 `node:sqlite`（Electron 44 / Node 24），不引入
-`better-sqlite3` 等第三方原生模块，因此不需要 `electron-rebuild`。
+主进程使用 Electron 内置的 `node:sqlite`，Bun worker 使用 `bun:sqlite`。
+两者共享同一个数据库文件，不需要第三方原生模块或 `electron-rebuild`。
 
 - 数据库文件：`app.getPath("userData")/wali.sqlite3`；dev 下是 `wali-client-dev` 目录。
 - 连接、通用查询和迁移机制在 `electron/database.ts`；静态 `db` 连接池在
   `electron/database-client.ts`，默认 7 条、最多 10 条。
-- 每个 service 通过 `electron/database-client.ts` 的静态 `db` 取当前进程/worker 的连接池。
+- 主进程 service 通过 `electron/database-client.ts` 的静态 `db` 取连接池。
 
 业务对象和业务 SQL 应该留在自己的 service 里。例如：
 
@@ -111,12 +111,15 @@ export default {
 
 - 当前扫描器识别的是 `.main.ts` / `.worker.ts`，没有 `project.service.ts`：短操作写
   `service/project.main.ts`，耗时读写写 `service/project.worker.ts`。
-- `.main.ts` 适合短小的同步读写；耗时查询/计算放 `.worker.ts`，同样 import
-  `db`。每个进程/worker 线程各有一个 7–10 连接的池，不要跨线程传连接对象。
+- `.main.ts` 适合短小的同步读写；耗时查询/计算放 `.worker.ts`。Bun worker 通过
+  `WALI_DATABASE_PATH` 打开自己的连接，不跨线程传连接对象。
 - 迁移按 service 命名空间记录在 `__wali_migrations`；多个 main/worker 连接同时启动也不会重复建表。
 - 事务必须使用 `db.transaction((connection) => ...)` 里的 `connection`；不要在回调里
   再调用 `db.run`，否则会借到另一条连接。
 - 不向渲染层暴露任意 SQL。重查询建议放到 utility/worker 进程，避免阻塞主进程事件循环。
+
+`desktop.session` 提供 `create({ id, title, storage })`、`list()` 和 `delete(id)`。
+`id` 由调用方提供且不可重复，`storage` 只记录会话文件路径；删除记录不会删除文件。
 
 ## LowDB
 
@@ -192,6 +195,8 @@ await local.update((data) => data.rows.push({ id: 1 }));
   `file:///login` 重新加载又是 ERR_FILE_NOT_FOUND。见 `src/app/routes.ts`。
 - **asar 里不能有 node_modules**：主进程与渲染层都已 bundle，`scripts/electron/package.ts` 里必须保留
   `!**/node_modules/**/*`，否则 react/shiki 这些会被多塞 100MB+。
+- Electron 发行包在目标平台和架构上构建。打包脚本把当前 Bun、池入口、Worker 和 `agent-core` 锁定的生产依赖放到真实的
+  `Resources/thread-runtime` 目录，运行时通过 `process.resourcesPath` 定位。开发脚本使用自己的 `process.execPath`。
 - macOS 本地出包不会签名（`skipped macOS application code signing`），自己用没问题；
   要分发得配 Developer ID 证书 + notarize。
 

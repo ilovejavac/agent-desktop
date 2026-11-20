@@ -35,15 +35,23 @@ export default {
         await delay(1500, undefined, { signal });
         return { encodedBytes, payloadBytes: bytes.length };
     }),
+    binarySnapshot: task.withSnapshot<{ buffer: ArrayBuffer; view: DataView; bytes: Uint8Array }>()(
+        async (signal, snapshot, input: Uint8Array) => {
+            const bytes = Uint8Array.from(input);
+            const buffer = bytes.buffer;
+            snapshot.provide(() => snapshot.capture({ buffer, view: new DataView(buffer, 1, 2), bytes }));
+            await delay(5000, undefined, { signal });
+        },
+    ),
     echo(value: number) {
         return value;
     },
     largeResult: task((_signal, bytes: number) => 'x'.repeat(bytes)),
     stateProbe: task(async (signal) => {
         try {
-            await delay(2000, undefined, { signal });
+            await delay(10_000, undefined, { signal });
         } finally {
-            await delay(200);
+            await delay(500);
         }
     }),
     ordinaryEnvelope() {

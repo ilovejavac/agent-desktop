@@ -2,54 +2,61 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 import { AgentDisclosure } from '@/shared/ui/agents/agent-disclosure.tsx';
 import type { ChatMessage, ChatToolBlock } from '../model/types.ts';
 
-export type ToolGroups = Map<ChatToolBlock, ChatToolBlock[]>;
+interface ToolGroup {
+    tools: ChatToolBlock[];
+    followedByContent: boolean;
+}
+
+export type ToolGroups = Map<ChatToolBlock, ToolGroup>;
 
 /** Message and turn boundaries alone do not interrupt a consecutive tool sequence. */
 export function groupConsecutiveTools(messages: ChatMessage[]): ToolGroups {
     const groups: ToolGroups = new Map();
-    let current: ChatToolBlock[] | undefined;
+    let current: ToolGroup | undefined;
     for (const message of messages) {
+        if (message.role !== 'assistant') {
+            current = undefined;
+            continue;
+        }
         for (const block of message.blocks) {
-            if (message.role !== 'assistant' || block.type !== 'tool') {
+            if (block.type !== 'tool') {
+                if (!block.text.trim()) continue;
+                if (current) current.followedByContent = true;
                 current = undefined;
             } else if (current) {
-                current.push(block);
+                current.tools.push(block);
             } else {
-                current = [block];
+                current = { tools: [block], followedByContent: false };
                 groups.set(block, current);
             }
         }
-        if (message.error || message.role === 'user') current = undefined;
+        if (message.error) current = undefined;
     }
     return groups;
 }
 
-function operationLabel(tool: ChatToolBlock): string {
-    const name = tool.name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
-    if (/(web_?search|search_?web)/.test(name)) return '搜索了 Web';
-    if (/(web_?fetch|fetch_?url|browse|browser)/.test(name)) return '浏览了 Web';
-    if (/(^|[_.:])(write|edit|patch|apply_patch|create_file)([_.:]|$)/.test(name)) return '编辑了文件';
-    if (/(^|[_.:])(read|read_file|list_files|ls)([_.:]|$)/.test(name)) return '读取了文件';
-    if (/(^|[_.:])(bash|shell|exec|exec_command|terminal|run_command)([_.:]|$)/.test(name)) return '运行了命令';
-    if (/(search|grep|find|^rg$)/.test(name)) return '搜索了内容';
-    return tool.name ? `调用了 ${tool.name}` : '调用了工具';
-}
-
 export function toolTitle(tool: ChatToolBlock): string {
     const command =
-        tool.arguments && typeof tool.arguments === 'object' && 'command' in tool.arguments
-            ? String(tool.arguments.command)
-            : undefined;
+        tool.arguments && typeof tool.arguments === 'object' && 'command' in tool.arguments ? String(tool.arguments.command) : undefined;
     return command ?? (tool.name || '工具调用');
 }
 
-export function ChatToolGroup({ tools, children }: { tools: ChatToolBlock[]; children: ReactNode }) {
+export function ChatToolGroup({ group: { tools, followedByContent }, children }: { group: ToolGroup; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     const contentId = useId();
     const triggerId = `${contentId}-trigger`;
-    const running = tools.some((tool) => tool.status === 'running' || tool.status === 'pending');
-    const activeTool = [...tools].reverse().find((tool) => tool.status === 'running') ?? tools.find((tool) => tool.status === 'pending');
-    const summary = activeTool ? `正在运行 ${toolTitle(activeTool)}` : [...new Set(tools.map(operationLabel))].join('、');
+    const runningTool = tools.findLast((tool) => tool.status === 'running');
+    const pendingTool = tools.find((tool) => tool.status === 'pending');
+    const running = Boolean(runningTool || pendingTool);
+    let lastCompleted: ChatToolBlock | undefined;
+    for (const tool of tools) {
+        if (tool.status !== 'success' && tool.status !== 'error') continue;
+        if (!lastCompleted || (tool.completionOrder ?? 0) >= (lastCompleted.completionOrder ?? 0)) lastCompleted = tool;
+    }
+    const activeTool = runningTool ?? (lastCompleted ? undefined : pendingTool);
+    let summary = '执行了工具';
+    if (activeTool) summary = `正在运行 ${toolTitle(activeTool)}`;
+    else if (lastCompleted && !followedByContent) summary = `执行了 ${toolTitle(lastCompleted)}`;
     useEffect(() => {
         // Each execution phase starts collapsed; users may inspect it while running.
         setOpen(false);

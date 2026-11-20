@@ -1,4 +1,5 @@
 import { app, BrowserWindow, utilityProcess } from 'electron';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -10,7 +11,14 @@ import { registerIpcModules } from '../../electron/ipc/register.ts';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
-    const host = new ThreadHost(__dirname);
+    const runtime = app.isPackaged ? path.join(process.resourcesPath, 'thread-runtime') : __dirname;
+    const bun = app.isPackaged
+        ? path.join(runtime, process.platform === 'win32' ? 'bun.exe' : 'bun')
+        : fs.readFileSync(path.join(__dirname, 'bun-executable'), 'utf8');
+    if (!app.isPackaged) process.env.WALI_BUN_EXECUTABLE = bun;
+    const historyDirectory = fs.mkdtempSync(path.join(app.getPath('temp'), 'wali-fixture-history-'));
+    process.env.WALI_JSON_DATA_DIR = historyDirectory;
+    const host = new ThreadHost(__dirname, app.isPackaged ? runtime : undefined);
     host.start();
     registerIpcModules();
     const win = new BrowserWindow({
@@ -19,6 +27,7 @@ app.whenReady().then(async () => {
             preload: path.join(__dirname, 'preload.cjs'),
             sandbox: true,
             contextIsolation: true,
+            backgroundThrottling: false,
         },
     });
     host.attach(win.webContents);
@@ -36,6 +45,7 @@ app.whenReady().then(async () => {
         await call('fixture.ready()');
     };
     let diagnosticId = 0;
+    const observedPids = new Set<number>();
     const snapshotPools = () =>
         Promise.all(
             [
@@ -46,18 +56,19 @@ app.whenReady().then(async () => {
                 ).modules,
             ].map(
                 ([group, module]) =>
-                    new Promise<{ group: string; pid?: number; workers: number; active: number; queued: number }>((resolve, reject) => {
+                    new Promise<{ group: string; bridgePid: number; pid: number; workers: number; active: number; queued: number } | null>((resolve, reject) => {
                         const child = module.current;
                         if (!child) {
-                            reject(new Error(`missing utility ${group}`));
+                            resolve(null);
                             return;
                         }
                         const request = ++diagnosticId;
-                        const received = (data: { kind?: string; request?: number; workers: number; active: number; queued: number }) => {
+                        const received = (data: { kind?: string; request?: number; pid: number; workers: number; active: number; queued: number }) => {
                             if (data.kind !== 'fixture-stats' || data.request !== request) return;
                             clearTimeout(timer);
                             child.off('message', received);
-                            resolve({ group, pid: child.pid, workers: data.workers, active: data.active, queued: data.queued });
+                            observedPids.add(data.pid);
+                            resolve({ group, bridgePid: child.pid!, pid: data.pid, workers: data.workers, active: data.active, queued: data.queued });
                         };
                         const timer = setTimeout(() => {
                             child.off('message', received);
@@ -67,7 +78,7 @@ app.whenReady().then(async () => {
                         child.postMessage({ kind: 'fixture-stats', request });
                     }),
             ),
-        );
+        ).then((pools) => pools.filter((pool) => pool !== null));
     const killUtility = () => {
         const metric = app.getAppMetrics().find((m) => m.name === 'wali-probe');
         if (!metric) throw new Error('utility metric missing');
@@ -76,7 +87,7 @@ app.whenReady().then(async () => {
     try {
         const booting = utilityProcess.fork(
             path.join(__dirname.replace(/\.asar([\\/])/, '.asar.unpacked$1'), 'thread-utility.cjs'),
-            ['probe', 'startup-shutdown-fixture'],
+            ['probe', 'startup-shutdown-fixture', bun, runtime],
             { serviceName: 'wali-startup-shutdown' },
         );
         let stopped = false;
@@ -98,6 +109,40 @@ app.whenReady().then(async () => {
             booting.kill();
         }
         await open();
+        const initialPools = await snapshotPools();
+        if (initialPools.some((pool) => ['chatRuntime', 'highlight'].includes(pool.group))) throw new Error('lazy business pool started early');
+        console.log('BUN_BUSINESS', await call('fixture.businessPools()'));
+        const expansion = call('fixture.expandShared()');
+        const shared = initialPools.find((pool) => pool.group === 'shared')!;
+        let expanded: Awaited<ReturnType<typeof snapshotPools>> = [];
+        for (let attempt = 0; attempt < 30; attempt++) {
+            expanded = await snapshotPools();
+            if (expanded.some((pool) => pool.group === 'shared' && pool.workers === 5)) break;
+            await sleep(20);
+        }
+        await expansion;
+        if (!expanded.some((pool) => pool.group === 'shared' && pool.workers === 5 && pool.pid === shared.pid && shared.workers === 3))
+            throw new Error('shared must expand from 3 to 5 threads in the same Bun process');
+        if (expanded.length !== 5 || new Set(expanded.map((pool) => pool.pid)).size !== expanded.length)
+            throw new Error(`expected one Bun process per enabled pool: ${JSON.stringify(expanded)}`);
+        if (process.platform !== 'win32') {
+            for (const pool of expanded) {
+                const children = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
+                    .map((row) => row.trim().split(/\s+/).map(Number))
+                    .filter(([, parent]) => parent === pool.bridgePid);
+                if (children.length !== 1 || children[0][0] !== pool.pid) throw new Error(`unexpected children for ${pool.group}`);
+            }
+        }
+        console.log('BUN_POOL_TOPOLOGY', JSON.stringify(expanded));
+        const chat = expanded.find((pool) => pool.group === 'chatRuntime')!;
+        await call('fixture.armChatCrash()');
+        process.kill(chat.pid, 'SIGKILL');
+        console.log('BUN_CRASH_ISOLATION', await call('fixture.afterChatCrash()'));
+        const recovered = await snapshotPools();
+        if (!recovered.some((pool) => pool.group === 'chatRuntime' && pool.pid !== chat.pid) ||
+            recovered.find((pool) => pool.group === 'shared')?.pid !== shared.pid ||
+            recovered.find((pool) => pool.group === 'highlight')?.pid !== expanded.find((pool) => pool.group === 'highlight')?.pid)
+            throw new Error('a crashed Bun pool must restart independently');
         const hookStates = await call('fixture.hookStateChanges()');
         const nativeSubscriptions = await call('fixture.nativeDuplicateSubscriptions()');
         console.log('REVIEW_REGRESSIONS', { hookStates, nativeSubscriptions });
@@ -118,6 +163,7 @@ app.whenReady().then(async () => {
         console.log('LIVE_RECONNECT', await call('fixture.liveReconnect()'));
         console.log('SLOW_CONSUMER', await call('fixture.slowConsumerRecovery()'));
         console.log('RECOVERY_BOUNDARIES', await call('fixture.recoveryBoundaries()'));
+        console.log('BINARY_SNAPSHOT', await call('fixture.binarySnapshot()'));
         const snapshotJobId = await call('fixture.beginSnapshotRefresh()');
         await open();
         console.log('SNAPSHOT_REFRESH', await call(`fixture.afterSnapshotRefresh(${JSON.stringify(snapshotJobId)})`));
@@ -149,11 +195,10 @@ app.whenReady().then(async () => {
             if (!second.isDestroyed()) second.destroy();
         }
         const names = app.getAppMetrics().map((metric) => metric.name);
-        // 一个池一个进程：probe 自带一个池，stream/automation 共用 shared 池；fixture 不加载 highlight。
-        for (const poolId of ['probe', 'shared', 'stream']) {
+        for (const poolId of ['probe', 'shared', 'stream', 'highlight', 'chatRuntime']) {
             if (!names.includes(`wali-${poolId}`)) throw new Error(`missing pool utility: ${poolId}; ${names}`);
         }
-        for (const poolId of ['automation', 'highlight']) {
+        for (const poolId of ['automation']) {
             if (names.includes(`wali-${poolId}`)) throw new Error(`module forked its own utility: ${poolId}; ${names}`);
         }
         for (const group of ['app', 'shell', 'legacy']) {
@@ -193,18 +238,29 @@ app.whenReady().then(async () => {
         await call('fixture.ready()');
         await call('fixture.beginShutdown()');
         await sleep(100);
+        await snapshotPools();
         const began = Date.now();
         await host.shutdown();
         const shutdownMs = Date.now() - began;
         // 帧机负载高时（Spotlight 索引等），终止 10 个卡在 Atomics.wait 的 worker 会明显变慢。
         // 这里验证的是「收尾有界、不会挂死」，不是毫秒级精度：内部截止时间是 10s。
         if (shutdownMs > 15_000) throw new Error(`shutdown exceeded bound: ${shutdownMs}`);
+        for (const pid of observedPids) {
+            try {
+                process.kill(pid, 0);
+                throw new Error(`Bun process ${pid} survived shutdown`);
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+            }
+        }
         console.log('THREAD_ELECTRON_PASS', JSON.stringify({ shutdownMs, packaged: app.isPackaged, electron: process.versions.electron }));
         win.destroy();
+        fs.rmSync(historyDirectory, { recursive: true, force: true });
         app.exit(0);
     } catch (error) {
         console.error(error);
         await host.shutdown();
+        fs.rmSync(historyDirectory, { recursive: true, force: true });
         app.exit(1);
     }
 });

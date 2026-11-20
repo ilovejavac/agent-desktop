@@ -8,6 +8,7 @@ export function useChat(session = 'default') {
         session,
         state,
         loadHistory: chat.loadHistory,
+        restoreHistory: chat.restoreHistory,
         run: chat.run,
         receive: chat.receive,
         stop: chat.stop,

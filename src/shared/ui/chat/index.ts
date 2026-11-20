@@ -1,1 +1,1 @@
-export { ChatView } from './chat-view.tsx';
+export { ChatView, NewChatView } from './chat-view.tsx';

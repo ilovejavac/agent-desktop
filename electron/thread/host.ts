@@ -31,15 +31,16 @@ export class ThreadHost {
         client.nonces.set(group, nonce);
         void this.connect(group, client, nonce);
     };
-    constructor(private directory: string) {
-        this.directory = directory.replace(/\.asar([\\/])/, '.asar.unpacked$1');
-        // 一个池一个进程；池里的模块共享它（不再每模块一个进程）。
+    constructor(directory: string, packagedRuntime?: string) {
+        const utility = path.join(directory.replace(/\.asar([\\/])/, '.asar.unpacked$1'), 'thread-utility.cjs');
+        const bun = packagedRuntime ? path.join(packagedRuntime, process.platform === 'win32' ? 'bun.exe' : 'bun') : process.env.WALI_BUN_EXECUTABLE;
+        const runtime = packagedRuntime ?? directory;
         for (const poolId of poolIdsFor(threadGroups))
             this.modules.set(
                 poolId,
                 new ModuleProcess(
                     (ready, exit) => {
-                        const child = utilityProcess.fork(path.join(this.directory, 'thread-utility.cjs'), [poolId, randomUUID()], {
+                        const child = utilityProcess.fork(utility, [poolId, randomUUID(), bun ?? '', runtime], {
                             serviceName: `wali-${poolId}`,
                         });
                         child.on('message', (message) => {
@@ -67,7 +68,9 @@ export class ThreadHost {
         // 懒池（例如低频的着色）不预热：等 renderer 第一次连接时由 connect() 现场 fork。
         for (const [poolId, module] of this.modules) {
             if (poolFor(poolId).lazy) continue;
-            void module.start().catch((error) => console.error('[thread:start]', error));
+            void module.start().catch((error) => {
+                if (!this.stopping) console.error('[thread:start]', error);
+            });
         }
     }
     attach(contents: WebContents): void {
@@ -106,7 +109,7 @@ export class ThreadHost {
                 throw error;
             }
         } catch {
-            if (!client.contents.isDestroyed() && client.nonces.get(group) === nonce) {
+            if (!this.stopping && !client.contents.isDestroyed() && client.nonces.get(group) === nonce) {
                 client.contents.send('wali:thread-disconnected', { group, nonce });
             }
         }
@@ -115,7 +118,7 @@ export class ThreadHost {
         if (this.stopped) return this.stopped;
         this.stopping = true;
         ipcMain.off('wali:thread-connect', this.request);
-        const signal = AbortSignal.timeout(10_000);
+        const signal = AbortSignal.timeout(12_000);
         setMaxListeners(Math.max(10, this.modules.size), signal);
         this.stopped = Promise.all(
             [...this.modules.values()].map(async (module) => {

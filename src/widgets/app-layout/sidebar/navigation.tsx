@@ -10,6 +10,8 @@ export function NavigateBar({
     to,
     icon,
     label,
+    labelContent,
+    trailing,
     variant = 'primary',
     end,
     hoverSurface = 'self',
@@ -44,7 +46,12 @@ export function NavigateBar({
             }
             end={isEnd}>
             <span className={`${icon} text-lg shrink-0`} />
-            {label}
+            {isSub ? (
+                <span className="min-w-0 flex-1 truncate" title={label}>
+                    {labelContent ?? label}
+                </span>
+            ) : (labelContent ?? label)}
+            {trailing}
         </NavLink>
     );
 }

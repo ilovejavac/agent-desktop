@@ -35,7 +35,7 @@ const rendererEntry = path.join(appRoot, 'dist/index.html');
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-const threadHost = new ThreadHost(path.join(appRoot, 'dist-electron'));
+const threadHost = new ThreadHost(path.join(appRoot, 'dist-electron'), app.isPackaged ? path.join(process.resourcesPath, 'thread-runtime') : undefined);
 let exiting = false;
 let drained = false;
 
@@ -186,4 +186,6 @@ if (!hasSingleInstanceLock) {
     app.on('window-all-closed', () => {
         if (process.platform === 'linux') app.quit();
     });
+    process.once('SIGTERM', () => app.quit());
+    process.once('SIGINT', () => app.quit());
 }

@@ -63,16 +63,17 @@ export function electronBuildOptions(minify: boolean, extraPlugins: Plugin[] = [
 }
 
 /**
- * Worker-thread bundle.
- *
- * The agent SDK uses `import.meta.url` to locate its package resources. esbuild
- * replaces it with `{}` in CJS output, which crashes during startup with
- * `fileURLToPath(undefined)`. Emitting one ESM worker keeps the real module URL.
+ * Bun pool and worker bundles. The agent SDK resolves its own files and native
+ * assets relative to its installed package, outside the Electron bundle.
  */
 export function electronWorkerBuildOptions(minify: boolean, extraPlugins: Plugin[] = []): BuildOptions {
     return {
         ...baseBuildOptions(minify, extraPlugins),
-        entryPoints: [{ in: path.join(ROOT, 'electron/thread/worker.ts'), out: 'thread-worker' }],
+        entryPoints: [
+            { in: path.join(ROOT, 'electron/thread/pool-entry.ts'), out: 'thread-pool' },
+            { in: path.join(ROOT, 'electron/thread/worker.ts'), out: 'thread-worker' },
+        ],
+        external: ['electron', '@wali/agent-core', 'bun:sqlite'],
         outExtension: { '.js': '.mjs' },
         format: 'esm',
         banner: {

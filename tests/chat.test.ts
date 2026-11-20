@@ -16,6 +16,59 @@ const assistant = (timestamp: number, content: NonNullable<ChatEvent['message']>
 });
 
 describe('chat event aggregation', () => {
+    test.each(['text', 'thinking'] as const)('%s deltas append in order without mutating earlier state', (type) => {
+        const before = replay([
+            { type: 'turn_start' },
+            { type: 'message_start', message: assistant(1) },
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '我' }),
+        ]);
+        const event = update({ type: `${type}_delta`, contentIndex: 0, delta: '先看' });
+        const after = reduceChatEvent(before, event);
+        expect(after.messages[0].blocks[0]).toMatchObject({ type, text: '我先看', status: 'streaming' });
+        expect(before.messages[0].blocks[0]).toMatchObject({ text: '我' });
+        const next = reduceChatEvent(after, update({ type: `${type}_delta`, contentIndex: 0, delta: '目录' }));
+        expect(next.messages[0].blocks[0]).toMatchObject({ text: '我先看目录' });
+    });
+
+    test.each(['text', 'thinking'] as const)('%s accumulation stays separate across blocks and messages', (type) => {
+        const state = replay([
+            { type: 'turn_start' },
+            { type: 'message_start', message: assistant(1) },
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '第一块' }),
+            update({ type: `${type}_delta`, contentIndex: 1, delta: '第二块' }),
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '继续' }),
+            { type: 'turn_end' },
+            { type: 'turn_start' },
+            { type: 'message_start', message: assistant(2) },
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '新消息' }),
+        ]);
+        expect(state.messages[0].blocks).toMatchObject([
+            { type, text: '第一块继续' },
+            { type, text: '第二块' },
+        ]);
+        expect(state.messages[1].blocks).toMatchObject([{ type, text: '新消息' }]);
+    });
+
+    test.each(['text', 'thinking'] as const)('%s boundaries retain accumulated deltas and empty deltas append nothing', (type) => {
+        const state = replay([
+            { type: 'turn_start' },
+            update({ type: `${type}_start`, contentIndex: 0 }),
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '已有内容' }),
+            update({ type: `${type}_delta`, contentIndex: 0, delta: '' }),
+            update({ type: `${type}_end`, contentIndex: 0 }),
+        ]);
+        expect(state.messages[0].blocks[0]).toMatchObject({ type, text: '已有内容', status: 'complete' });
+    });
+
+    test('redacted thinking supplied at start is appended once and retained at end', () => {
+        const state = replay([
+            { type: 'turn_start' },
+            update({ type: 'thinking_start', contentIndex: 0, delta: '已隐藏的思考' }),
+            update({ type: 'thinking_end', contentIndex: 0 }),
+        ]);
+        expect(state.messages[0].blocks[0]).toMatchObject({ type: 'thinking', text: '已隐藏的思考', status: 'complete' });
+    });
+
     test('records each run elapsed time once across duplicate start and terminal events', () => {
         let now = 1_000;
         const clock = () => now;
@@ -54,11 +107,11 @@ describe('chat event aggregation', () => {
             { type: 'turn_start' },
             { type: 'message_start', message: assistant(1) },
             update({ type: 'text_start', contentIndex: 0 }),
-            update({ type: 'text_delta', contentIndex: 0, delta: '先说明' }),
-            update({ type: 'text_end', contentIndex: 0, content: '先说明。' }),
+            update({ type: 'text_delta', contentIndex: 0, delta: '先说明。' }),
+            update({ type: 'text_end', contentIndex: 0 }),
             update({ type: 'thinking_start', contentIndex: 1 }),
             update({ type: 'thinking_delta', contentIndex: 1, delta: '再思考' }),
-            update({ type: 'thinking_end', contentIndex: 1, content: '再思考' }),
+            update({ type: 'thinking_end', contentIndex: 1 }),
             update({ type: 'text_start', contentIndex: 2 }),
             update({ type: 'text_delta', contentIndex: 2, delta: '继续正文' }),
         ]);
@@ -68,8 +121,8 @@ describe('chat event aggregation', () => {
             ['text', 'streaming'],
         ]);
         expect(before.status).toBe('running');
-        const after = reduceChatEvent(before, update({ type: 'text_end', contentIndex: 2, content: '完整正文' }));
-        expect(after.messages[0].blocks[2]).toMatchObject({ text: '完整正文', status: 'complete' });
+        const after = reduceChatEvent(before, update({ type: 'text_end', contentIndex: 2 }));
+        expect(after.messages[0].blocks[2]).toMatchObject({ text: '继续正文', status: 'complete' });
         expect(after.status).toBe('running');
     });
     test('keeps successive assistant turns and content indexes in protocol order', () => {
@@ -81,8 +134,8 @@ describe('chat event aggregation', () => {
             { type: 'message_start', message: assistant(2) },
             update({ type: 'thinking_start', contentIndex: 0 }),
             update({ type: 'thinking_delta', contentIndex: 0, delta: '先' }),
-            update({ type: 'thinking_delta', contentIndex: 0, delta: '检查' }),
-            update({ type: 'thinking_end', contentIndex: 0, content: '先检查。' }),
+            update({ type: 'thinking_delta', contentIndex: 0, delta: '检查。' }),
+            update({ type: 'thinking_end', contentIndex: 0 }),
             update({ type: 'toolcall_start', contentIndex: 1, id: 'call-1', toolName: 'bash' }),
             update({
                 type: 'toolcall_end',
@@ -101,7 +154,8 @@ describe('chat event aggregation', () => {
             { type: 'turn_start' },
             { type: 'message_start', message: assistant(3) },
             update({ type: 'text_delta', contentIndex: 1, delta: '答案' }),
-            update({ type: 'thinking_end', contentIndex: 0, content: '已确认' }),
+            update({ type: 'thinking_delta', contentIndex: 0, delta: '已确认' }),
+            update({ type: 'thinking_end', contentIndex: 0 }),
             {
                 type: 'message_end',
                 message: assistant(3, [

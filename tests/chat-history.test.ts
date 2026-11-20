@@ -2,6 +2,51 @@ import { expect, test } from 'bun:test';
 import { ChatSession } from '../src/features/chat/model/session.ts';
 import type { ChatHistoryRun } from '../src/features/chat/model/types.ts';
 
+test('initial history restoration shares a read and leaves existing live state intact', async () => {
+    const chat = new ChatSession();
+    const saved = Promise.withResolvers<ChatHistoryRun[]>();
+    let reads = 0;
+    const load = () => {
+        reads++;
+        return saved.promise;
+    };
+    const restoring = chat.restoreHistory(load);
+    const second = chat.restoreHistory(load);
+    saved.resolve(history);
+    await Promise.all([restoring, second]);
+    await chat.restoreHistory(load);
+    expect(reads).toBe(1);
+    expect(chat.getSnapshot().runs).toHaveLength(history.length);
+});
+
+test('metadata-only message_end finalizes live text without replacing it', () => {
+    const chat = new ChatSession();
+    chat.receive({ type: 'turn_start' });
+    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '流式回答' } });
+    chat.receive({ type: 'message_end', message: { role: 'assistant', responseId: 'final', stopReason: 'stop' } });
+    expect(chat.getSnapshot().messages).toMatchObject([{
+        wireId: 'final', status: 'complete', blocks: [{ text: '流式回答', status: 'complete' }],
+    }]);
+});
+
+test('re-entering a settled chat restores its saved snapshots without overwriting an active run', async () => {
+    const chat = new ChatSession();
+    await chat.run(async (receive) => {
+        receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'live only' } });
+    });
+    await chat.restoreHistory(async () => history, true);
+    expect(chat.getSnapshot().runs).toHaveLength(history.length);
+    expect(JSON.stringify(chat.getSnapshot().messages)).not.toContain('live only');
+
+    const release = Promise.withResolvers<void>();
+    const running = chat.run(async () => release.promise);
+    await chat.restoreHistory(async () => history, true);
+    expect(chat.getSnapshot().status).toBe('running');
+    expect(chat.getSnapshot().runs).toHaveLength(history.length + 1);
+    release.resolve();
+    await running;
+});
+
 const history: ChatHistoryRun[] = [
     {
         startedAt: 1000,
@@ -68,7 +113,10 @@ test('new streams append to history without changing old runs or reusing message
         receive({ type: 'turn_start' });
         receive({ type: 'message_end', message: { role: 'user', content: '新问题' } });
         receive({ type: 'message_start', message: { role: 'assistant', content: [] } });
-        receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '新的流输出' } });
+        receive({
+            type: 'message_update',
+            assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '新的流输出' },
+        });
         const live = session.getSnapshot();
         expect(live.messages.slice(0, before.messages.length)).toEqual(before.messages);
         expect(live.runs).toHaveLength(3);

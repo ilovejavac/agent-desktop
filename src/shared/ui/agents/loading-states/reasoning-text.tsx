@@ -23,10 +23,15 @@ function defaultPhrases(t: TFunction): string[] {
 }
 
 const CASCADE_STAGGER = 0.025;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export type ReasoningTextVariant = 'cascade' | 'swap' | 'scramble';
 const RANDOM_VARIANTS: ReasoningTextVariant[] = ['cascade', 'swap', 'scramble'];
 type ReasoningFrame = { key: string; index: number; variant: ReasoningTextVariant };
+
+export function pickReasoningTextVariant(previous?: ReasoningTextVariant): ReasoningTextVariant {
+    return RANDOM_VARIANTS[pickNextReasoningIndex(RANDOM_VARIANTS.length, previous && RANDOM_VARIANTS.indexOf(previous))];
+}
 
 export interface ReasoningTextProps {
     /** Phrases cycled through while the agent works. */
@@ -45,20 +50,23 @@ export interface ReasoningTextProps {
 }
 
 type PhraseProps = {
-    phrase: string;
+    text: string;
     reduce: boolean;
-    shimmerDuration: number;
+    shimmerDuration?: number;
     animateInitial: boolean;
+    className?: string;
 };
 
-function CascadePhrase({ phrase, reduce, shimmerDuration, animateInitial }: PhraseProps) {
-    const text = `${phrase}…`;
+function CascadePhrase({ text, reduce, shimmerDuration, animateInitial, className }: PhraseProps) {
+    const shimmer = shimmerDuration !== undefined;
+    const characters = Array.from(graphemes.segment(text), ({ segment }) => segment);
+    const stagger = shimmer ? CASCADE_STAGGER : Math.min(CASCADE_STAGGER, 0.4 / characters.length);
 
     if (reduce) {
         return (
             <span
-                className={cn('col-start-1 row-start-1 inline-block justify-self-start whitespace-pre', TEXT_SHIMMER_CLASS_NAME)}
-                style={textShimmerStyle(shimmerDuration)}>
+                className={cn('col-start-1 row-start-1 inline-block justify-self-start whitespace-pre', shimmer && TEXT_SHIMMER_CLASS_NAME, className)}
+                style={shimmer ? textShimmerStyle(shimmerDuration) : undefined}>
                 {text}
             </span>
         );
@@ -67,16 +75,16 @@ function CascadePhrase({ phrase, reduce, shimmerDuration, animateInitial }: Phra
     return (
         <AnimatePresence initial={animateInitial}>
             <motion.span
-                key={phrase}
-                className="col-start-1 row-start-1 inline-block justify-self-start whitespace-pre"
+                key={text}
+                className={cn('col-start-1 row-start-1 inline-block justify-self-start whitespace-pre', className)}
                 initial="initial"
                 animate="animate"
                 exit="exit">
-                {text.split('').map((character, characterIndex) => (
+                {characters.map((character, characterIndex) => (
                     <motion.span
                         // biome-ignore lint/suspicious/noArrayIndexKey: position is the stable cascade slot identity.
                         key={characterIndex}
-                        custom={characterIndex * CASCADE_STAGGER}
+                        custom={characterIndex * stagger}
                         variants={{
                             initial: { opacity: 0, y: '100%' },
                             animate: (delay: number) => ({
@@ -94,8 +102,8 @@ function CascadePhrase({ phrase, reduce, shimmerDuration, animateInitial }: Phra
                                 },
                             }),
                         }}
-                        className={cn('inline-block whitespace-pre will-change-[opacity,transform]', TEXT_SHIMMER_CLASS_NAME)}
-                        style={textShimmerStyle(shimmerDuration)}>
+                        className={cn('inline-block whitespace-pre will-change-[opacity,transform]', shimmer && TEXT_SHIMMER_CLASS_NAME)}
+                        style={shimmer ? textShimmerStyle(shimmerDuration) : undefined}>
                         {character}
                     </motion.span>
                 ))}
@@ -104,16 +112,17 @@ function CascadePhrase({ phrase, reduce, shimmerDuration, animateInitial }: Phra
     );
 }
 
-function SwapPhrase({ phrase, reduce, shimmerDuration, animateInitial }: PhraseProps) {
+function SwapPhrase({ text, reduce, shimmerDuration, animateInitial, className }: PhraseProps) {
     return (
         <AnimatePresence initial={animateInitial}>
             <motion.span
-                key={phrase}
+                key={text}
                 className={cn(
                     'col-start-1 row-start-1 inline-block justify-self-start whitespace-nowrap will-change-[opacity,transform]',
-                    TEXT_SHIMMER_CLASS_NAME,
+                    shimmerDuration !== undefined && TEXT_SHIMMER_CLASS_NAME,
+                    className,
                 )}
-                style={textShimmerStyle(shimmerDuration)}
+                style={shimmerDuration !== undefined ? textShimmerStyle(shimmerDuration) : undefined}
                 initial={reduce ? { opacity: 0 } : { opacity: 0, y: 3 }}
                 animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
                 exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3 }}
@@ -121,20 +130,26 @@ function SwapPhrase({ phrase, reduce, shimmerDuration, animateInitial }: PhraseP
                     duration: reduce ? 0.12 : 0.2,
                     ease: EASE_OUT,
                 }}>
-                {phrase}…
+                {text}
             </motion.span>
         </AnimatePresence>
     );
 }
 
-function ScramblePhrase({ phrase, shimmerDuration }: PhraseProps) {
-    const target = `${phrase}…`;
-
+export function ReasoningPhrase({ variant, ...props }: PhraseProps & { variant: ReasoningTextVariant }) {
+    if (variant === 'cascade') return <CascadePhrase {...props} />;
+    if (variant === 'swap') return <SwapPhrase {...props} />;
+    const { text, shimmerDuration, animateInitial, className } = props;
     return (
         <TextScramble
-            text={target}
-            className={cn('col-start-1 row-start-1 justify-self-start tabular-nums', TEXT_SHIMMER_CLASS_NAME)}
-            style={textShimmerStyle(shimmerDuration)}
+            text={text}
+            animateInitial={shimmerDuration === undefined && animateInitial}
+            className={cn(
+                'col-start-1 row-start-1 justify-self-start tabular-nums',
+                shimmerDuration !== undefined && TEXT_SHIMMER_CLASS_NAME,
+                className,
+            )}
+            style={shimmerDuration !== undefined ? textShimmerStyle(shimmerDuration) : undefined}
         />
     );
 }
@@ -162,18 +177,12 @@ export function ReasoningText({
             : previous?.key === phraseKey
               ? (previous.index + 1) % safePhrases.length
               : 0,
-        variant:
-            variant === 'random'
-                ? RANDOM_VARIANTS[
-                      pickNextReasoningIndex(RANDOM_VARIANTS.length, previous ? RANDOM_VARIANTS.indexOf(previous.variant) : undefined)
-                  ]
-                : variant,
+        variant: variant === 'random' ? pickReasoningTextVariant(previous?.variant) : variant,
     });
     const [frame, setFrame] = useState<ReasoningFrame>(() => nextFrame());
     if (frame.key !== phraseKey) setFrame(nextFrame(frame));
     const phrase = safePhrases[frame.index % safePhrases.length];
     const longestPhrase = safePhrases.reduce((longest, current) => (current.length > longest.length ? current : longest));
-    const phraseProps = { phrase, reduce, shimmerDuration, animateInitial: variant === 'random' };
 
     useEffect(() => {
         if (safePhrases.length < 2 && variant !== 'random') return;
@@ -202,13 +211,13 @@ export function ReasoningText({
 
                 <span aria-hidden="true" className="grid overflow-hidden text-left">
                     <span className="invisible col-start-1 row-start-1 whitespace-nowrap">{longestPhrase}…</span>
-                    {frame.variant === 'cascade' ? (
-                        <CascadePhrase {...phraseProps} />
-                    ) : frame.variant === 'scramble' ? (
-                        <ScramblePhrase {...phraseProps} />
-                    ) : (
-                        <SwapPhrase {...phraseProps} />
-                    )}
+                    <ReasoningPhrase
+                        text={`${phrase}…`}
+                        variant={frame.variant}
+                        reduce={reduce}
+                        shimmerDuration={shimmerDuration}
+                        animateInitial={variant === 'random'}
+                    />
                 </span>
 
                 <span id={statusId} className="sr-only">

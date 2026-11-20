@@ -10,10 +10,9 @@ const out = path.join(root, '.pi/thread-fixture');
 const entryOut = path.join(out, 'dist-electron');
 const fixtureScan = scanIpc(path.join(import.meta.dir, 'fixtures'));
 const legacy = scanIpc();
-// Keep the stress fixture independent of user opt-in changes to business services.
 const scanned = {
-    modules: [...legacy.modules.filter((m) => ['app', 'shell', 'automation'].includes(m.moduleName)), ...fixtureScan.modules],
-    events: [...legacy.events.filter((m) => m.moduleName === 'automation'), ...fixtureScan.events],
+    modules: [...legacy.modules, ...fixtureScan.modules],
+    events: [...legacy.events, ...fixtureScan.events],
 };
 const plugin: Plugin = {
     name: 'fixture-only-registry',
@@ -44,6 +43,10 @@ await build({
 });
 await build({
     ...electronWorkerBuildOptions(false),
+    entryPoints: [
+        { in: path.join(root, 'electron/thread/worker.ts'), out: 'thread-worker' },
+        { in: path.join(import.meta.dir, 'pool-entry.ts'), out: 'thread-pool' },
+    ],
     outdir: entryOut,
     plugins: [plugin],
 });
@@ -91,4 +94,5 @@ fs.writeFileSync(
     JSON.stringify({ name: 'wali-thread-fixture', version: '1.0.0', main: 'dist-electron/main.cjs' }),
 );
 fs.writeFileSync(path.join(entryOut, 'index.html'), '<!doctype html><html><body>thread fixture</body></html>');
+fs.writeFileSync(path.join(entryOut, 'bun-executable'), process.execPath);
 console.log(out);

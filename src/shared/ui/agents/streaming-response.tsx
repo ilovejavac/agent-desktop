@@ -4,7 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
-import { Check, ChevronDown, Copy, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Check, ChevronDown, Copy, RotateCcw } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +14,6 @@ import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from '@/lib/ease.ts';
 import { cn } from '@/lib/utils.ts';
 
 export type StreamingResponseStatus = 'streaming' | 'complete' | 'error';
-export type StreamingResponseFeedback = 'up' | 'down' | null;
 
 export interface StreamingResponseProps {
     /** Rendered response content. Pass plain text or the output of a Markdown renderer. */
@@ -31,9 +30,6 @@ export interface StreamingResponseProps {
     defaultSourcesOpen?: boolean;
     onSourcesOpenChange?: (open: boolean) => void;
     sourceIdPrefix?: string;
-    feedback?: StreamingResponseFeedback;
-    defaultFeedback?: StreamingResponseFeedback;
-    onFeedbackChange?: (feedback: StreamingResponseFeedback) => void;
     /** Set false when a surrounding conversation log announces streamed text. */
     announce?: boolean;
     /** Hides the built-in completion actions without changing response status. */
@@ -45,15 +41,10 @@ export interface StreamingResponseProps {
 
 function ResponseAction({
     label,
-    active = false,
-    toggleable = false,
     onClick,
     children,
 }: {
     label: string;
-    active?: boolean;
-    /** 只有点赞/点踩有「选中」语义，其余按钮不该带 aria-pressed。 */
-    toggleable?: boolean;
     onClick: () => void;
     children: ReactNode;
 }) {
@@ -64,14 +55,10 @@ function ResponseAction({
             type="button"
             aria-label={label}
             title={label}
-            aria-pressed={toggleable ? active : undefined}
             onClick={onClick}
             whileTap={reduce ? undefined : { scale: 0.9 }}
             transition={SPRING_PRESS}
-            className={cn(
-                'grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-                active && 'bg-muted text-foreground',
-            )}>
+            className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             {children}
         </motion.button>
     );
@@ -88,9 +75,6 @@ export function StreamingResponse({
     defaultSourcesOpen = false,
     onSourcesOpenChange,
     sourceIdPrefix,
-    feedback,
-    defaultFeedback = null,
-    onFeedbackChange,
     announce = true,
     showActions = true,
     className,
@@ -101,16 +85,13 @@ export function StreamingResponse({
     const reduce = useReducedMotion() ?? false;
     const baseId = useId();
     const [copied, setCopied] = useState(false);
-    const [internalFeedback, setInternalFeedback] = useState<StreamingResponseFeedback>(defaultFeedback);
     const [internalSourcesOpen, setInternalSourcesOpen] = useState(defaultSourcesOpen);
     const copyTimer = useRef<number | undefined>(undefined);
-    const currentFeedback = feedback ?? internalFeedback;
     const currentSourcesOpen = sourcesOpen ?? internalSourcesOpen;
     const streaming = status === 'streaming';
-    const complete = status === 'complete';
     const canCopy = Boolean(copyText || onCopy);
     const hasSources = sources.length > 0;
-    const shouldShowActions = showActions && !streaming && (canCopy || onRetry || complete || hasSources);
+    const shouldShowActions = showActions && !streaming && (canCopy || onRetry || hasSources);
     const sourcesContentId = `${baseId}-sources`;
     const resolvedSourcePrefix = sourceIdPrefix ?? `response-source-${baseId.replace(/:/g, '')}`;
 
@@ -129,12 +110,6 @@ export function StreamingResponse({
         if (copyTimer.current) window.clearTimeout(copyTimer.current);
         copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
     }, [copyText, onCopy]);
-
-    const setFeedback = (next: Exclude<StreamingResponseFeedback, null>) => {
-        const value = currentFeedback === next ? null : next;
-        if (feedback === undefined) setInternalFeedback(value);
-        onFeedbackChange?.(value);
-    };
 
     const setSourcesOpen = useCallback(
         (next: boolean) => {
@@ -175,24 +150,6 @@ export function StreamingResponse({
                                 <ResponseAction label={t('beui.streamingResponse.retry')} onClick={onRetry}>
                                     <RotateCcw className="size-3.5" />
                                 </ResponseAction>
-                            ) : null}
-                            {complete ? (
-                                <>
-                                    <ResponseAction
-                                        label={t('beui.streamingResponse.helpful')}
-                                        toggleable
-                                        active={currentFeedback === 'up'}
-                                        onClick={() => setFeedback('up')}>
-                                        <ThumbsUp className="size-3.5" />
-                                    </ResponseAction>
-                                    <ResponseAction
-                                        label={t('beui.streamingResponse.notHelpful')}
-                                        toggleable
-                                        active={currentFeedback === 'down'}
-                                        onClick={() => setFeedback('down')}>
-                                        <ThumbsDown className="size-3.5" />
-                                    </ResponseAction>
-                                </>
                             ) : null}
                             {hasSources ? (
                                 <button
