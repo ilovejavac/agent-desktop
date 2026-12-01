@@ -1,9 +1,13 @@
 import { contextBridge } from 'electron';
+import type { AgentEvent, AgentEventData } from '@centlu/agent-core';
 import type { SessionStore } from '../../service/session/session.model.ts';
 
 function installNewChatFixture() {
     const sessions: SessionStore[] = [];
     const sent: { sessionId: string; prompt: string }[] = [];
+    const resumed: string[] = [];
+    const interrupted: string[] = [];
+    const history: AgentEvent[] = [];
     const longTitle = 'Very long conversation title '.repeat(10).trim();
     let creating: SessionStore | undefined;
     let activity = { revision: 0, sessionIds: [] as string[] };
@@ -11,6 +15,7 @@ function installNewChatFixture() {
     const allowCreate = Promise.withResolvers<void>();
     const allowSnapshot = Promise.withResolvers<void>();
     const allowTitle = Promise.withResolvers<void>();
+    const allowInterrupt = Promise.withResolvers<void>();
 
     const bridge: NonNullable<Window['waliIpc']> = {
         platform: 'darwin',
@@ -21,6 +26,15 @@ function installNewChatFixture() {
             port1.onmessage = async ({ data }) => {
                 if (data.kind !== 'call') return;
                 const result = (value: unknown) => port1.postMessage({ kind: 'result', id: data.id, value });
+                const publishActivity = (sessionIds: string[]) => {
+                    activity = { revision: activity.revision + 1, sessionIds };
+                    port1.postMessage({ kind: 'event', channel: 'chatRuntime:activity:events', payload: activity });
+                };
+                const publishChat = (sessionId: string, event: AgentEventData) => {
+                    const payload = { ...event, sessionId, id: crypto.randomUUID(), seq: history.length + 1, timestamp: Date.now() };
+                    history.push(payload);
+                    port1.postMessage({ kind: 'event', channel: 'chatRuntime:event:events', payload });
+                };
                 switch (`${group}.${data.method}`) {
                     case 'session.list':
                         result(sessions);
@@ -32,10 +46,10 @@ function installNewChatFixture() {
                         break;
                     }
                     case 'session.create': {
-                        const session = { ...data.args[0], storage: 'fixture.jsonl', requestid: null };
+                        const session = { ...data.args[0], storage: 'fixture.jsonl', project: '' };
                         creating = session;
                         await allowCreate.promise;
-                        sessions.push(session, { id: 'idle', title: 'Idle chat', storage: 'idle.jsonl', requestid: null });
+                        sessions.push(session, { id: 'idle', title: 'Idle chat', storage: 'idle.jsonl', project: '' });
                         result(session);
                         break;
                     }
@@ -46,31 +60,57 @@ function installNewChatFixture() {
                         result(true);
                         break;
                     }
-                    case 'chatRuntime.snapshot':
+                    case 'chatRuntime.snapshot': {
                         await allowSnapshot.promise;
-                        result({ history: [], sequence: 0, requests: [] });
+                        const saved = history.filter(({ sessionId }) => sessionId === data.args[0]);
+                        result({ history: saved, contextWindow: 450000, hasResumeContext: saved.some((event) => event.type === 'message.ended' && event.payload.role === 'user') });
+                        break;
+                    }
+                    case 'chatRuntime.history':
+                        result(history.filter(({ sessionId }) => sessionId === data.args[0]));
                         break;
                     case 'chatRuntime.activity':
                         result(activity);
                         break;
                     case 'chatRuntime.send': {
-                        const [sessionId, prompt, requestId] = data.args;
+                        const [sessionId, prompt] = data.args;
+                        const runId = crypto.randomUUID();
                         sent.push({ sessionId, prompt });
-                        result(requestId);
-                        const publishActivity = (sessionIds: string[]) => {
-                            activity = { revision: activity.revision + 1, sessionIds };
-                            port1.postMessage({ kind: 'event', channel: 'chatRuntime:activity:events', payload: activity });
-                        };
+                        result(undefined);
                         publishActivity([sessionId]);
-                        finishRun = () => publishActivity([]);
-                        port1.postMessage({
-                            kind: 'event',
-                            channel: 'chatRuntime:event:events',
-                            payload: {
-                                sessionId, requestId, sequence: 1,
-                                event: { type: 'message_start', message: { role: 'user', content: [{ type: 'text', text: prompt }] } },
-                            },
-                        });
+                        publishChat(sessionId, { runId, type: 'run.started', payload: null });
+                        publishChat(sessionId, { runId, type: 'message.ended', payload: {
+                            role: 'user', messageId: 'first-message', content: [{ kind: 'text', partIndex: 0, text: prompt }],
+                        } });
+                        finishRun = () => {
+                            publishChat(sessionId, { runId, type: 'turn.ended', payload: { turnId: 'last-turn', status: 'cancelled' } });
+                            publishChat(sessionId, { runId, type: 'run.ended', payload: { status: 'cancelled' } });
+                            publishActivity([]);
+                        };
+                        break;
+                    }
+                    case 'chatRuntime.resume': {
+                        const [sessionId] = data.args;
+                        const runId = crypto.randomUUID();
+                        resumed.push(sessionId);
+                        result(undefined);
+                        publishActivity([sessionId]);
+                        publishChat(sessionId, { runId, type: 'run.started', payload: null });
+                        if (resumed.length > 1) {
+                            publishChat(sessionId, { runId, type: 'run.ended', payload: { status: 'succeeded' } });
+                            publishActivity([]);
+                        }
+                        break;
+                    }
+                    case 'chatRuntime.abort': {
+                        const [sessionId] = data.args;
+                        const activeRun = history.findLast((event) => event.sessionId === sessionId && event.type === 'run.started');
+                        if (activeRun?.type !== 'run.started') throw new Error('No active run to interrupt');
+                        interrupted.push(sessionId);
+                        result(undefined);
+                        await allowInterrupt.promise;
+                        publishChat(sessionId, { runId: activeRun.runId, type: 'run.ended', payload: { status: 'cancelled' } });
+                        publishActivity([]);
                         break;
                     }
                 }
@@ -169,6 +209,28 @@ function installNewChatFixture() {
             finishRun!();
             await waitFor(() => !spinner(), 'The sidebar spinner must disappear when the background request settles');
 
+            (link() as HTMLElement).click();
+            const resumeButton = () => composer()?.form?.querySelector<HTMLButtonElement>('button:has(.lucide-play)');
+            await waitFor(() => resumeButton() && !resumeButton()!.disabled, 'The saved cancelled run must show an enabled resume button');
+            const navigationItems = () => thread()?.querySelectorAll('[data-slot="preview-rail-item"]').length;
+            await waitFor(() => navigationItems() === 1, 'The saved question must have a navigation item');
+            resumeButton()!.click();
+            await waitFor(() => resumed.length === 1, 'Clicking the resume button must invoke the runtime');
+            if (resumed[0] !== creating!.id || sent.length !== 1) throw new Error('Resume must target the existing conversation without submitting a prompt');
+            const stopButton = () => composer()?.form?.querySelector<HTMLButtonElement>('button:has(.lucide-square)');
+            await waitFor(stopButton, 'The running conversation must show a stop button');
+            const stopLabel = stopButton()!.getAttribute('aria-label');
+            stopButton()!.click();
+            await waitFor(() => interrupted.length === 1, 'Clicking stop must invoke chatRuntime.abort');
+            if (interrupted[0] !== creating!.id) throw new Error('Stop must interrupt the active session');
+            if (stopButton()?.getAttribute('aria-label') !== stopLabel) throw new Error('The UI must wait for the agent event before displaying the end of a run');
+            allowInterrupt.resolve();
+            await waitFor(() => resumeButton() && !resumeButton()!.disabled && resumeButton()!.getAttribute('aria-label') !== stopLabel, 'The cancellation event must restore the resume button');
+            await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+            if (navigationItems() !== 1) throw new Error('Stopping a resume without user input must not add a navigation item');
+            resumeButton()!.click();
+            await waitFor(() => composer()?.form?.querySelector('button[type="submit"] .lucide-arrow-up'), 'A successful resume must restore the send button');
+
             const idleLink = () => document.querySelector<HTMLElement>('aside a[href="#/idle"]');
             const menuItem = () => document.querySelector<HTMLElement>('[role="menuitem"]');
             const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]:not([inert])');
@@ -216,7 +278,7 @@ function installNewChatFixture() {
             location.hash = '#/idle';
             await waitFor(() => location.hash === '#/' && !thread(), 'A deleted conversation must not reopen from its old URL');
 
-            return 'New chat shortcuts, session title and activity, and sidebar deletion with motion preferences passed';
+            return 'New chat shortcuts, session title and activity, event-driven stop and resume, and sidebar deletion passed';
         },
     });
 }

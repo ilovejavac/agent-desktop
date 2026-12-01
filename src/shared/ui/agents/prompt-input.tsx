@@ -4,7 +4,7 @@
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
 //   - 去掉上游首行的 `// beui.dev/...` 注释：同一个文件在不同 item 里就那一行不同，留着会让「生成了什么」取决于本次装了哪些 item（实测 --check 会误报 177 个文件被手改）
-import { ArrowUp, Plus, Square } from 'lucide-react';
+import { ArrowUp, Play, Plus, Square } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
     type FormEvent,
@@ -55,6 +55,7 @@ export interface PromptInputProps extends Omit<
     onSubmit?: (value: string, model?: string) => void | Promise<void>;
     loading?: boolean;
     onStop?: () => void;
+    resumeAction?: { label: string; onClick?: () => void; title?: string };
     minRows?: number;
     maxRows?: number;
     leadingAction?: ReactNode;
@@ -74,6 +75,7 @@ export function PromptInput({
     onSubmit,
     loading = false,
     onStop,
+    resumeAction,
     minRows = 2,
     maxRows = 8,
     leadingAction,
@@ -97,6 +99,8 @@ export function PromptInput({
     const currentModelValue = model ?? internalModel;
     const currentModel = models.find((option) => option.value === currentModelValue);
     const canSubmit = Boolean(currentValue.trim()) && !disabled && !loading;
+    const resume = currentValue.trim() ? undefined : resumeAction;
+    const action = loading ? 'stop' : resume ? 'resume' : 'send';
 
     const resizeTextarea = useCallback(() => {
         const textarea = textareaRef.current;
@@ -259,21 +263,22 @@ export function PromptInput({
                 ) : null}
 
                 <Button
-                    type={loading ? 'button' : 'submit'}
+                    type={action === 'send' ? 'submit' : 'button'}
                     size="icon"
-                    disabled={loading ? !onStop : !canSubmit}
-                    aria-label={loading ? t('beui.promptInput.stop') : t('beui.promptInput.send')}
-                    onClick={loading ? onStop : undefined}
+                    disabled={loading ? !onStop : resume ? disabled || !resume.onClick : !canSubmit}
+                    aria-label={loading ? t('beui.promptInput.stop') : resume?.label ?? t('beui.promptInput.send')}
+                    title={action === 'resume' ? resume?.title : undefined}
+                    onClick={loading ? onStop : resume?.onClick}
                     className="ml-auto size-8 rounded-full">
                     <AnimatePresence initial={false} mode="popLayout">
                         <motion.span
-                            key={loading ? 'stop' : 'send'}
+                            key={action}
                             initial={reduce ? { opacity: 1 } : { opacity: 0, y: 3, scale: 0.8 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.8 }}
                             transition={reduce ? { duration: 0 } : SPRING_SWAP}
                             className="grid place-items-center">
-                            {loading ? <Square className="size-3 fill-current" /> : <ArrowUp className="size-4" />}
+                            {action === 'stop' ? <Square className="size-3 fill-current" /> : action === 'resume' ? <Play className="size-3.5 fill-current" /> : <ArrowUp className="size-4" />}
                         </motion.span>
                     </AnimatePresence>
                 </Button>

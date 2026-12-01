@@ -52,6 +52,22 @@ function toTranslation(node: Messages, locale: Locale): Record<string, unknown> 
 const messages: Messages = {
     chat: {
         newSession: { 'zh-CN': '新对话', en: 'New chat' },
+        resume: { 'zh-CN': '继续执行', en: 'Continue' },
+        resumeUnavailable: { 'zh-CN': '执行上下文不可用，可以输入新消息', en: 'Run context is unavailable. You can send a new message.' },
+        contextMeter: {
+            trigger: { 'zh-CN': '当前上下文用量 {used} / {limit} token（{percent}%）', en: 'Context usage: {used} of {limit} tokens ({percent}%)' },
+            collapse: { 'zh-CN': '收起 token 用量明细', en: 'Hide token usage breakdown' },
+            tokens: { 'zh-CN': '/ {limit} token', en: '/ {limit} tokens' },
+            free: { 'zh-CN': '剩余', en: 'Remaining' },
+            warning: { 'zh-CN': '上下文用量接近上限', en: 'Context usage is near the limit' },
+            danger: { 'zh-CN': '上下文空间即将用尽', en: 'The context window is nearly full' },
+            warningReached: { 'zh-CN': '上下文已使用 {percent}%', en: 'Context usage reached {percent}%' },
+            input: { 'zh-CN': '输入', en: 'Input' },
+            output: { 'zh-CN': '输出', en: 'Output' },
+            cacheRead: { 'zh-CN': '缓存读取', en: 'Cache read' },
+            cacheWrite: { 'zh-CN': '缓存写入', en: 'Cache write' },
+            total: { 'zh-CN': '上下文用量', en: 'Context usage' },
+        },
         sessionRunning: { 'zh-CN': '对话运行中', en: 'Conversation running' },
         sessionListError: { 'zh-CN': '无法加载会话列表', en: 'Could not load conversations' },
         sessionActionsFor: { 'zh-CN': '「{{title}}」的操作', en: 'Actions for “{{title}}”' },

@@ -8,8 +8,8 @@ import {
     type ChatState,
     ChatWindow,
     connectDesktopChat,
-    createDesktopChatSource,
     hasInitialPrompt,
+    isLatestRunResumable,
     takeInitialPrompt,
     useChat,
 } from '@/features/chat';
@@ -17,12 +17,13 @@ import { isDesktop } from '@/shared/lib/ipc.ts';
 
 export function ChatView({
     session,
-    createSource = createDesktopChatSource,
+    createSource,
 }: {
     session: string;
     createSource?: ChatSourceFactory;
 }) {
-    if (isDesktop && createSource === createDesktopChatSource) return <DesktopChatView key={session} session={session} />;
+    if (isDesktop && !createSource) return <DesktopChatView key={session} session={session} />;
+    if (!createSource) return <ChatLayout state={emptyChat} />;
     return <SourceChatView session={session} createSource={createSource} />;
 }
 
@@ -91,7 +92,11 @@ function DesktopChatView({ session }: { session: string }) {
                 busy={state.status === 'running'}
                 disabled={starting}
                 saveLongInput
+                contextWindow={state.contextWindow}
+                usage={state.contextUsage?.usage}
                 onSend={async (prompt) => await connection.current?.send(prompt) ?? false}
+                showResume={isLatestRunResumable(state)}
+                onResume={state.canResume ? async () => { await connection.current?.resume(); } : undefined}
                 onError={reportError}
                 onStop={() => void connection.current?.stop().catch(reportError)}
             />
@@ -99,7 +104,9 @@ function DesktopChatView({ session }: { session: string }) {
     );
 }
 
-function ChatLayout({ state, error, children }: { state: ChatState; error?: string; children: ReactNode }) {
+const emptyChat = new ChatSession().getSnapshot();
+
+function ChatLayout({ state, error, children }: { state: ChatState; error?: string; children?: ReactNode }) {
     return (
         <>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

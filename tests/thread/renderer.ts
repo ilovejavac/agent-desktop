@@ -25,17 +25,16 @@ export async function businessPools() {
     const highlighted = await desktop.highlight.tokens(code, 'ts');
     assert(highlighted && highlighted.palette.length > 1 && highlighted.lines.length === 1, 'highlight result missing');
     const sessionId = `fixture-${crypto.randomUUID()}`;
-    const requestId = crypto.randomUUID();
     const status = Promise.withResolvers<string>();
     const started = Promise.withResolvers<void>();
     const unsubscribe = events.chatRuntime.event((value) => {
-        if (value.sessionId !== sessionId || value.requestId !== requestId) return;
-        if ('status' in value) status.resolve(value.status);
-        else if (value.event.type === 'agent_start' || value.event.type === 'turn_start') started.resolve();
+        if (value.sessionId !== sessionId) return;
+        if (value.type === 'run.ended') status.resolve(value.payload.status);
+        else if (value.type === 'run.started' || value.type === 'turn.started') started.resolve();
     });
     const timeout = sleep(8000).then(() => 'missing');
     try {
-        assert(await desktop.chatRuntime.send(sessionId, 'Reply with OK', requestId) === requestId, 'chat request was not accepted');
+        await desktop.chatRuntime.send(sessionId, 'Reply with OK');
         const firstEvent = await Promise.race([started.promise.then(() => 'started'), status.promise, timeout]);
         assert(firstEvent === 'started', `chat did not push a start event: ${firstEvent}`);
         const reopened = new ChatSession();
@@ -84,9 +83,9 @@ export async function afterChatCrash() {
     const message = await desktop.chatRuntime.send('fixture', ' ').then(() => '', (error) => error.message);
     assert(message === 'INVALID_PROMPT', `chat pool did not reconnect: ${message}`);
     const history = await desktop.chatRuntime.history(chatHistorySession);
-    assert(history.length === 1 && history[0].status === 'cancelled', `chat history missing after restart: ${JSON.stringify(history.map(({ status }) => status))}`);
-    const content = history[0].user.content;
-    const prompt = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+    assert(history.some((event) => event.type === 'run.ended' && event.payload.status === 'cancelled'), 'Cancelled run missing from history');
+    const user = history.find((event) => event.type === 'message.ended' && event.payload.role === 'user');
+    const prompt = user?.type === 'message.ended' ? user.payload.content?.map((part) => part.kind === 'text' ? part.text : '').join('') : undefined;
     assert(prompt === 'Reply with OK', `chat history prompt mismatch: ${JSON.stringify(prompt)}`);
     return { shared: 2, highlight: highlight.palette.length, chat: message };
 }

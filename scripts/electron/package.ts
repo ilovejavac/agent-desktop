@@ -68,7 +68,6 @@ async function main(): Promise<void> {
                 extraResources: [
                     { from: 'electron/resources/icon.png', to: 'tray.png' },
                     { from: runtime, to: 'thread-runtime' },
-                    { from: path.join(runtime, 'node_modules'), to: 'thread-runtime/node_modules' },
                 ],
             },
         });

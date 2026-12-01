@@ -1,14 +1,19 @@
-import type { AgentOptions } from '@wali/agent-core';
+import type { AgentOptions, UserInput } from '@centlu/agent-core';
 
-export const chatOptions = {
-    model: 'group/gpt',
-    apikey: 'magpie',
-    baseurl: 'http://127.0.0.1:3425/v1',
-    provider: 'openai',
-    auth: 'api-key',
-    maxTokens: 350000,
-    contextWindow: 450000,
-    thinking: 'high',
-    reasoning: true,
-    protocol: 'responses',
-} satisfies AgentOptions;
+export const chatOptions: AgentOptions = {
+    cwd: "/Users/lucheng/project/dev/common-lib",
+    setting: {
+        revision: 1,
+        model: 'deepseek-flash',
+        apiKey: 'sk-c9240bd82fea4710afb0a0c763a787f3',
+        baseurl: 'https://api.deepseek.com',
+        maxTokens: 17000,
+        contextWindow: 25000,
+        thinkingLevel: 'max',
+        protocol: 'openai-responses',
+    },
+};
+
+export function chatInput(prompt: string): UserInput {
+    return { kind: 'user-input', mode: 'followup', prompt, skills: [], attachments: [], mentions: [] };
+}

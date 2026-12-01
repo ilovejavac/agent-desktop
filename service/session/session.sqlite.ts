@@ -4,7 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 import type { SessionStore } from './session.model.ts';
-import { newSessionFile } from './session-paths.ts';
+import { sessionHistoryFile } from './session-paths.ts';
 
 let connection: Database | undefined;
 
@@ -18,16 +18,11 @@ function database(): Database {
     const opened = new Database(filename);
     try {
         opened.run('PRAGMA busy_timeout = 5000');
-        opened.transaction(() => {
-            opened.run(`CREATE TABLE IF NOT EXISTS sessions (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                storage TEXT NOT NULL,
-                requestid TEXT
-            ) STRICT`);
-            const columns = opened.query<{ name: string }, []>('PRAGMA table_info(sessions)').all();
-            if (!columns.some(({ name }) => name === 'requestid')) opened.run('ALTER TABLE sessions ADD COLUMN requestid TEXT');
-        }).immediate();
+        opened.run(`CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            storage TEXT NOT NULL
+        ) STRICT`);
     } catch (error) {
         opened.close();
         throw error;
@@ -42,7 +37,7 @@ function sessionRecord({ id, title }: SessionInput): SessionStore {
     if ([id, title].some((value) => typeof value !== 'string' || !value.trim())) {
         throw new Error('[session] id and title must be non-empty strings');
     }
-    return { id, title, storage: newSessionFile(id), requestid: null };
+    return { id, title, storage: sessionHistoryFile(id), project: '' };
 }
 
 export function create(input: SessionInput): SessionStore {
@@ -52,24 +47,23 @@ export function create(input: SessionInput): SessionStore {
 }
 
 export function getSession(id: string): SessionStore | null {
-    return database().query<SessionStore, [string]>('SELECT id, title, storage, requestid FROM sessions WHERE id = ?').get(id);
+    return database().query<SessionStore, [string]>("SELECT id, title, storage, '' AS project FROM sessions WHERE id = ?").get(id);
 }
 
 export function ensureSession(id: string, title: string): SessionStore {
     const existing = getSession(id);
     if (existing) return existing;
     const session = sessionRecord({ id, title });
-    const inserted = database().run('INSERT INTO sessions (id, title, storage) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING',
-        [session.id, session.title, session.storage]);
+    const inserted = database().run('INSERT INTO sessions (id, title, storage) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING', [
+        session.id,
+        session.title,
+        session.storage,
+    ]);
     return inserted.changes > 0 ? session : getSession(id)!;
 }
 
-export function updateCompactionRequest(id: string, storage: string, requestid: string): boolean {
-    return database().run('UPDATE sessions SET requestid = ? WHERE id = ? AND storage = ?', [requestid, id, storage]).changes > 0;
-}
-
 export function list(): SessionStore[] {
-    return database().query<SessionStore, []>('SELECT id, title, storage, requestid FROM sessions ORDER BY rowid DESC').all();
+    return database().query<SessionStore, []>("SELECT id, title, storage, '' AS project FROM sessions ORDER BY rowid DESC").all();
 }
 
 export function replaceTitle(id: string, currentTitle: string, nextTitle: string): boolean {

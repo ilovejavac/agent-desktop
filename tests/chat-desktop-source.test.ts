@@ -1,167 +1,104 @@
 import { expect, test } from 'bun:test';
+import type { AgentEvent, AgentEventDelivery } from '@centlu/agent-core';
 import { build } from 'esbuild';
 import vm from 'node:vm';
+import type { ChatRuntimeSnapshot } from '../service/chat/chatRuntime.events.ts';
 import { ChatSession } from '../src/features/chat/model/session.ts';
-import type { ChatSourceFactory } from '../src/features/chat/model/types.ts';
-import type { ChatRuntimeSnapshot, Events } from '../service/chat/chatRuntime.events.ts';
+import { eventFactory, textPart } from './chat-fixture.ts';
 
-interface Transport {
-    send(sessionId: string, prompt: string, requestId: string): Promise<string>;
-    abort(sessionId: string, requestId: string): Promise<void>;
-    subscribe(receive: (event: Events['event']) => void): () => void;
-    snapshot?(sessionId: string): Promise<ChatRuntimeSnapshot>;
-    observe?(listener: (connected: boolean) => void): () => void;
-}
-
-async function desktopAdapter(transport: Transport) {
+test.each(['thinking_summary', 'text'] as const)('desktop replay deduplicates %s and resumes only a run without assistant text', async (kind) => {
+    let receive: ((event: AgentEventDelivery) => void) | undefined;
+    const snapshot = Promise.withResolvers<ChatRuntimeSnapshot>();
+    const stopped: string[] = [];
+    const resumed = Promise.withResolvers<void>();
+    const resumeAdmission = Promise.withResolvers<void>();
+    const sessionId = 'session-1';
+    const event = eventFactory(sessionId);
+    const runId = 'run';
+    const start = event({ type: 'run.started', runId, payload: null });
+    const user = event({ type: 'message.ended', runId, payload: { messageId: 'user', role: 'user', content: [textPart('问题')] } });
+    const messageId = 'answer';
+    const delta = event({ type: 'message.delta', runId, payload: { messageId, partIndex: 0, kind, delta: '前半段' } });
+    const nextDelta = event({ type: 'message.delta', runId, payload: { messageId, partIndex: 0, kind, delta: '后半段' } });
+    const usage = { input: 5400, output: 100, cacheRead: 500, cacheWrite: 0, totalTokens: 6000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const savedAnswer = event({ type: 'message.ended', runId: 'previous', payload: { messageId: 'previous-answer', role: 'assistant', content: [textPart('历史回答')], usage } });
+    const liveUsage = { ...usage, output: 200, totalTokens: 6100 };
+    const end = event({ type: 'message.ended', runId, payload: { messageId, role: 'assistant', content: [{ kind, partIndex: 0, text: '完整回答' }], usage: liveUsage } });
     const bundle = await build({
-        entryPoints: ['src/features/chat/model/desktop-source.ts'],
-        bundle: true,
-        write: false,
-        platform: 'browser',
-        format: 'cjs',
-        plugins: [
-            {
-                name: 'desktop-transport',
-                setup(b) {
-                    b.onResolve({ filter: /^@\/shared\/lib\/ipc\.ts$/ }, () => ({ path: 'desktop-transport', external: true }));
-                },
-            },
-        ],
+        entryPoints: ['src/features/chat/model/desktop-source.ts'], bundle: true, write: false, platform: 'browser', format: 'cjs',
+        external: ['@/shared/lib/ipc.ts'],
     });
     const module = { exports: {} as typeof import('../src/features/chat/model/desktop-source.ts') };
     vm.runInNewContext(bundle.outputFiles[0].text, {
-        module,
-        exports: module.exports,
-        crypto,
-        Error,
+        module, exports: module.exports, crypto,
         require: () => ({
-            desktop: { chatRuntime: { send: transport.send, abort: transport.abort, snapshot: transport.snapshot } },
-            events: { chatRuntime: { event: transport.subscribe } },
-            observeThreadConnection: (_group: string, listener: (connected: boolean) => void) => transport.observe?.(listener) ?? (() => {}),
+            desktop: { chatRuntime: {
+                async send() { throw new Error('Opening a page must not submit a new prompt'); },
+                resume(...args: [session: string]) {
+                    expect(kind).toBe('thinking_summary');
+                    expect(args).toEqual([sessionId]);
+                    resumed.resolve();
+                    return resumeAdmission.promise;
+                },
+                async abort(...args: [session: string]) {
+                    expect(args).toEqual([sessionId]);
+                    stopped.push(args[0]);
+                },
+                snapshot() { expect(receive).toBeDefined(); return snapshot.promise; },
+                async history(): Promise<AgentEvent[]> { return [start, end]; },
+            } },
+            events: { chatRuntime: { event(listener: typeof receive) { receive = listener; return () => { receive = undefined; }; } } },
+            observeThreadConnection: () => () => {},
         }),
     });
-    return module.exports;
-}
-
-async function source(transport: Transport): Promise<ChatSourceFactory> {
-    return (await desktopAdapter(transport)).createDesktopChatSource;
-}
-
-test('entering a session attaches to the current request and applies only events after the snapshot', async () => {
-    let receive: ((event: Events['event']) => void) | undefined;
-    const snapshot = Promise.withResolvers<ChatRuntimeSnapshot>();
-    const stopped: string[] = [];
-    const { connectDesktopChat } = await desktopAdapter({
-        async send() { throw new Error('Opening a page must not send a prompt'); },
-        async abort(sessionId, requestId) { stopped.push(`${sessionId}/${requestId}`); },
-        subscribe(listener) {
-            receive = listener;
-            return () => { receive = undefined; };
-        },
-        snapshot(sessionId) {
-            expect(sessionId).toBe('session-1');
-            expect(receive).toBeDefined();
-            return snapshot.promise;
-        },
-    });
     const chat = new ChatSession();
-    const captured = new ChatSession();
-    const delta = (text: string) => ({
-        type: 'message_update',
-        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
-    } as const);
-    captured.receive({ type: 'agent_start' });
-    captured.receive(delta('前半段'));
-    const connection = connectDesktopChat(chat, 'session-1', () => {});
+    const connection = module.exports.connectDesktopChat(chat, sessionId, () => {});
     try {
-        const request = { sessionId: 'session-1', requestId: 'already-running' };
-        receive!({ ...request, sequence: 7, event: delta('前半段') });
-        receive!({ ...request, sessionId: 'another-session', sequence: 8, event: delta('无关消息') });
-        receive!({ ...request, sequence: 9, event: delta('后半段') });
-        snapshot.resolve({ history: [], sequence: 7, requests: [{ requestId: request.requestId, state: captured.getSnapshot() }] });
+        receive!(nextDelta);
+        receive!({ ...delta, sessionId: 'another-session', id: 'foreign-delta' });
+        const savedRun = event({ type: 'run.started', runId: 'previous', payload: null });
+        const savedEnd = event({ type: 'run.ended', runId: 'previous', payload: { status: 'succeeded' } });
+        snapshot.resolve({ history: [savedRun, savedAnswer, savedEnd, start, user], hasResumeContext: true, contextWindow: 450000, run: { runId, events: [start, user, delta, nextDelta] } });
         await connection.ready;
-        expect(chat.getSnapshot()).toMatchObject({
-            status: 'running',
-            messages: [{ blocks: [{ text: '前半段后半段' }] }],
-        });
+        expect(chat.getSnapshot()).toMatchObject({ status: 'running', contextWindow: 450000, messages: [
+            { role: 'assistant', usage },
+            { role: 'user', blocks: [{ text: '问题' }] },
+            { role: 'assistant', blocks: [{ text: '前半段后半段' }] },
+        ] });
+        receive!(end);
+        receive!(event({ type: 'message.delta', runId, payload: { messageId, partIndex: 0, kind: 'text', delta: '迟到的增量' } }));
+        expect(chat.getSnapshot().messages.at(-1)).toMatchObject({ blocks: [{ text: '完整回答' }], usage: liveUsage });
+        expect(await connection.send('重复提交')).toBe(false);
+        expect(await connection.resume()).toBe(false);
+        const stateBeforeStop = chat.getSnapshot();
         await connection.stop();
-        expect(stopped).toEqual(['session-1/already-running']);
-        receive!({ ...request, sequence: 10, status: 'cancelled' });
+        expect(chat.getSnapshot()).toBe(stateBeforeStop);
+        expect(stopped).toEqual([sessionId]);
+        receive!(event({ type: 'run.ended', runId, payload: { status: 'cancelled' } }));
         expect(chat.getSnapshot().status).toBe('cancelled');
+        expect(chat.getSnapshot().activity).toBeUndefined();
+        expect(chat.getSnapshot().canResume).toBe(kind === 'thinking_summary');
+        if (kind === 'text') {
+            expect(await connection.resume()).toBe(false);
+            return;
+        }
+
+        const continuing = connection.resume();
+        await resumed.promise;
+        expect(chat.getSnapshot()).toMatchObject({ status: 'running', canResume: false });
+        expect(chat.getSnapshot().runs.at(-1)).toMatchObject({ resumed: true });
+        expect(chat.getSnapshot().messages.filter(({ role }) => role === 'user')).toHaveLength(1);
+        expect(await connection.resume()).toBe(false);
+        receive!(event({ type: 'run.started', runId: 'continued', payload: null }));
+        expect(chat.getSnapshot().runs.at(-1)).toMatchObject({ id: 'continued', resumed: true });
+        resumeAdmission.resolve();
+        expect(await continuing).toBe(true);
+        await connection.stop();
+        expect(stopped).toEqual([sessionId, sessionId]);
+        receive!(event({ type: 'run.ended', runId: 'continued', payload: { status: 'succeeded' } }));
+        expect(chat.getSnapshot()).toMatchObject({ status: 'complete', canResume: false });
     } finally {
         connection.dispose();
     }
     expect(receive).toBeUndefined();
-});
-
-test('desktop chat subscribes before sending and waits for its own terminal event', async () => {
-    let receive: ((event: Events['event']) => void) | undefined;
-    let requestId: string;
-    let detached = 0;
-    const createSource = await source({
-        async send(sessionId, prompt, id) {
-            expect([sessionId, prompt]).toEqual(['session-1', '问题']);
-            requestId = id;
-            receive!({
-                sessionId,
-                requestId,
-                sequence: 1,
-                event: {
-                    type: 'message_update',
-                    assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: '部分回答' },
-                },
-            });
-            return id;
-        },
-        async abort() {},
-        subscribe(listener) {
-            receive = listener;
-            return () => {
-                detached++;
-            };
-        },
-    });
-    const chat = new ChatSession();
-    const running = chat.run(createSource('问题', 'session-1'));
-    await Promise.resolve();
-    receive!({ sessionId: 'session-1', requestId: 'other-id', sequence: 2, status: 'complete' });
-    receive!({ sessionId: 'session-2', requestId: requestId!, sequence: 3, status: 'complete' });
-    expect(chat.getSnapshot().messages[0].blocks[0]).toMatchObject({ text: '部分回答', status: 'streaming' });
-    expect(chat.getSnapshot().status).toBe('running');
-    receive!({ sessionId: 'session-1', requestId: requestId!, sequence: 4, status: 'error', error: 'worker request failed' });
-    await running;
-    expect(chat.getSnapshot()).toMatchObject({ status: 'error', error: 'worker request failed' });
-    expect(detached).toBe(1);
-});
-
-test('stopping during admission aborts the same request once accepted', async () => {
-    const admitted = Promise.withResolvers<void>();
-    let receive: (event: Events['event']) => void;
-    let requestId: string;
-    let aborted = 0;
-    const createSource = await source({
-        async send(_session, _prompt, id) {
-            requestId = id;
-            await admitted.promise;
-            return id;
-        },
-        async abort(sessionId, id) {
-            expect([sessionId, id]).toEqual(['session-1', requestId]);
-            aborted++;
-            receive({ sessionId, requestId: id, sequence: 1, status: 'cancelled' });
-        },
-        subscribe(listener) {
-            receive = listener;
-            return () => {};
-        },
-    });
-    const chat = new ChatSession();
-    const running = chat.run(createSource('问题', 'session-1'));
-    chat.stop();
-    expect(aborted).toBe(0);
-    admitted.resolve();
-    await running;
-    expect(aborted).toBe(1);
-    expect(chat.getSnapshot().status).toBe('cancelled');
 });

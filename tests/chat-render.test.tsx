@@ -3,13 +3,539 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { ChatSession } from '../src/features/chat/model/session.ts';
-import type { ChatContent } from '../src/features/chat/model/types.ts';
+import { createHistoryState } from '../src/features/chat/model/history.ts';
+import { startChatRun } from '../src/features/chat/model/events.ts';
+import { ChatSession as AgentEventSession } from '../src/features/chat/model/session.ts';
+import { resources } from '../src/shared/lib/i18n/messages.ts';
+import { RenderFixtureSession as ChatSession, type FixtureContent as ChatContent, eventFactory, textPart } from './chat-fixture.ts';
 
 // Renderer modules inspect preload availability at import time; no preload in this test.
 Object.defineProperty(globalThis, 'window', { value: new EventTarget(), configurable: true });
 await i18next.use(initReactI18next).init({ lng: 'zh', resources: {} });
 const { ChatWindow } = await import('../src/features/chat/ui/chat-window.tsx');
+const { ChatInput } = await import('../src/features/chat/ui/chat-input.tsx');
+const { PromptInput } = await import('../src/shared/ui/agents/prompt-input.tsx');
+
+test('the composer meter prefers context tokens and falls back to the reported total', () => {
+    const { contextMeter } = resources['zh-CN'].translation.chat as Record<string, unknown>;
+    i18next.addResourceBundle('zh', 'translation', { chat: { contextMeter } });
+    const usage = { input: 182, output: 40, cacheRead: 8576, cacheWrite: 0, totalTokens: 8798, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const markup = renderToStaticMarkup(<ChatInput onSend={() => {}} usage={usage} contextWindow={450000} />);
+    expect(markup).toContain('aria-label="当前上下文用量 8,798 / 450,000 token（2%）"');
+    const compacted = renderToStaticMarkup(<ChatInput onSend={() => {}} usage={{ ...usage, contextTokens: 8172 }} contextWindow={25000} />);
+    expect(compacted).toContain('aria-label="当前上下文用量 8,172 / 25,000 token（33%）"');
+    expect(renderToStaticMarkup(<ChatInput onSend={() => {}} contextWindow={450000} />)).not.toContain('当前上下文用量');
+});
+
+test('a cancelled run without text shows the pause marker while failed runs show their error', () => {
+    const event = eventFactory();
+    const runId = 'stopped-run';
+    const started = event({ type: 'run.started', runId, payload: null });
+    const cancelled = event({ type: 'run.ended', runId, payload: { status: 'cancelled', error: { message: 'Interrupted by user' } } });
+    const session = new AgentEventSession();
+    session.receive(started);
+    session.receive(cancelled);
+
+    for (const state of [session.getSnapshot(), createHistoryState([started, cancelled])]) {
+        const markup = renderToStaticMarkup(<ChatWindow state={state} />);
+        expect(markup).toMatch(/data-slot="chat-run-pause"[\s\S]*?role="status"[\s\S]*?已暂停/);
+        expect(markup).not.toContain('Interrupted by user');
+        expect(markup).not.toContain('data-navigation-label');
+    }
+
+    const failed = event({ type: 'run.ended', runId, payload: { status: 'failed', error: { message: 'Model unavailable' } } });
+    const failure = renderToStaticMarkup(<ChatWindow state={createHistoryState([started, failed])} />);
+    expect(failure).toContain('Model unavailable');
+    expect(failure).not.toContain('data-slot="chat-run-pause"');
+});
+
+test('tool completion updates the tool record without rendering its image payload', () => {
+    const event = eventFactory();
+    const runId = 'diagram-run';
+    const toolCallId = 'diagram';
+    const image = { type: 'image', mimeType: 'image/webp', data: 'd2VicA==' };
+    const events = [
+        event({ type: 'run.started', runId, payload: null }),
+        event({ type: 'tool.call.ready', runId, payload: { toolCallId, messageId: 'tool-owner', toolName: 'eval' } }),
+        event({ type: 'tool.execution.ended', runId, payload: { toolCallId, status: 'succeeded', result: { content: [image] } } }),
+        event({ type: 'message.ended', runId, payload: { messageId: 'answer', role: 'assistant', content: [textPart('画好了')] } }),
+    ];
+    const session = new AgentEventSession();
+    events.forEach(session.receive);
+    const live = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    const restored = renderToStaticMarkup(<ChatWindow state={createHistoryState([
+        ...events, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+    ])} />);
+
+    for (const markup of [live, restored]) {
+        expect(markup).toContain('data-state="success"');
+        expect(markup).toContain('画好了');
+        expect(markup).not.toContain('<img');
+        expect(markup).not.toContain(image.data);
+    }
+    expect(restored).toMatch(/data-slot="chat-run-history"[\s\S]*?aria-expanded="false"/);
+});
+
+test('history without a run end keeps the execution record without inventing a duration', () => {
+    const event = eventFactory();
+    const runId = 'unfinished-history';
+    const turnId = 'unfinished-turn';
+    const started = event({ type: 'run.started', runId, payload: null }, undefined, 1000);
+    const turn = event({ type: 'turn.started', runId, payload: { turnId } }, turnId, 2000);
+    const thinking = event({ type: 'message.ended', runId, payload: {
+        role: 'assistant', messageId: 'thinking', content: [{ kind: 'thinking_summary', partIndex: 0, text: '尚未完成的思考' }],
+    } }, turnId, 3000);
+    const history = createHistoryState([started, turn, thinking]);
+    expect(history.runs[0]?.status).toBe('cancelled');
+    expect(history.runs[0]?.endedAt).toBeUndefined();
+    const markup = renderToStaticMarkup(<ChatWindow state={history} />);
+    expect(markup).toContain('执行记录');
+    expect(markup).toContain('尚未完成的思考');
+    expect(markup).not.toContain('用时');
+
+    const ended = event({ type: 'run.ended', runId, payload: { status: 'cancelled' } }, turnId, 6000);
+    const finished = renderToStaticMarkup(<ChatWindow state={createHistoryState([started, turn, thinking, ended])} />);
+    expect(finished).toContain('用时 5秒');
+});
+
+test.each(['cancelled', 'failed'] as const)('shares one execution record when resuming a %s run', (status) => {
+    const event = eventFactory();
+    const stopped = 'stopped';
+    const next = 'next';
+    const firstRun = [
+        event({ type: 'run.started', runId: stopped, payload: null }, undefined, 1_000),
+        event({ type: 'message.ended', runId: stopped, payload: { role: 'user', messageId: 'question', content: [textPart('用 Canvas 画呢')] } }),
+        event({ type: 'tool.call.ready', runId: stopped, payload: { messageId: 'work', toolCallId: 'inspect', toolName: 'inspect' } }),
+        event({ type: 'message.ended', runId: stopped, payload: { role: 'assistant', messageId: 'work', content: [
+            { kind: 'thinking_summary', partIndex: 0, text: '前一次思考' },
+            { kind: 'tool_call', partIndex: 1, toolCallId: 'inspect' },
+        ] } }),
+        event({ type: 'run.ended', runId: stopped, payload: { status } }, undefined, 419_000),
+    ];
+    const nextStart = { ...event({ type: 'run.started', runId: next, payload: null }, undefined, 500_000), resumed: true };
+    const thinking = event({ type: 'message.delta', runId: next, payload: {
+        messageId: 'answer', kind: 'thinking_summary', partIndex: 0, delta: '接着思考',
+    } });
+    const nextTool = [
+        event({ type: 'tool.call.ready', runId: next, payload: { messageId: 'answer', toolCallId: 'render', toolName: 'render_canvas' } }),
+        event({ type: 'tool.execution.started', runId: next, payload: { toolCallId: 'render', toolName: 'render_canvas' } }),
+    ];
+    const nextRun = [
+        nextStart,
+        ...nextTool,
+        event({ type: 'tool.execution.ended', runId: next, payload: { toolCallId: 'render', status: 'succeeded' } }),
+        event({ type: 'message.ended', runId: next, payload: { role: 'assistant', messageId: 'answer', content: [
+            { kind: 'thinking_summary', partIndex: 0, text: '接着思考' },
+            { kind: 'tool_call', partIndex: 1, toolCallId: 'render' },
+            textPart('Canvas 已重绘', 2),
+        ] } }),
+        event({ type: 'run.ended', runId: next, payload: { status: 'succeeded' } }, undefined, 539_000),
+    ];
+    const session = new AgentEventSession();
+    const render = () => renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    firstRun.forEach(session.receive);
+    if (status === 'cancelled') {
+        const paused = render();
+        expect(paused).toContain('用时 6分 58秒');
+        expect(paused).toMatch(/aria-hidden="true"[\s\S]*?前一次思考[\s\S]*?data-slot="chat-run-pause"[\s\S]*?role="status"[\s\S]*?已暂停/);
+    }
+    session.receive(nextStart);
+    const expectSharedProgress = (label: string) => {
+        const running = render();
+        const loading = running.indexOf('data-slot="chat-run-loading"');
+        expect(running.match(/data-slot="chat-run-loading"/g)).toHaveLength(1);
+        expect(running).toContain('sticky top-0');
+        expect(running).toContain(`aria-label="${label}"`);
+        expect(running.indexOf('前一次思考')).toBeGreaterThan(loading);
+        expect(running.indexOf('inspect')).toBeGreaterThan(loading);
+        expect(running).not.toContain('用时 ');
+        expect(running).not.toContain('data-slot="chat-run-history"');
+    };
+    expectSharedProgress('准备中');
+    session.receive(thinking);
+    expectSharedProgress('思考中');
+    if (status === 'cancelled') {
+        const resumed = render();
+        expect(resumed).toMatch(/aria-hidden="false"[\s\S]*?前一次思考[\s\S]*?data-slot="chat-run-pause"[\s\S]*?已暂停[\s\S]*?接着思考/);
+    }
+    nextTool.forEach(session.receive);
+    expectSharedProgress('正在调用 render_canvas');
+    nextRun.slice(1 + nextTool.length).forEach(session.receive);
+
+    for (const markup of [render(), renderToStaticMarkup(<ChatWindow state={createHistoryState([...firstRun, ...nextRun])} />)]) {
+        expect(markup.match(/用时 [^<]+/g)).toEqual(['用时 7分 37秒']);
+        expect(markup.match(/data-slot="chat-exchange"/g)).toHaveLength(1);
+        expect(markup).toContain('data-navigation-label="用 Canvas 画呢"');
+        expect(markup).toContain('data-navigation-description="Canvas 已重绘"');
+        const finalAnswer = markup.indexOf('data-slot="chat-final-answer"');
+        expect(finalAnswer).toBeGreaterThan(markup.indexOf('前一次思考'));
+        expect(markup.slice(0, finalAnswer)).toContain('inspect');
+        expect(markup.slice(finalAnswer)).toContain('Canvas 已重绘');
+        if (status === 'cancelled') {
+            const history = markup.slice(markup.indexOf('data-slot="chat-run-history"'), finalAnswer);
+            expect(history).toMatch(/aria-hidden="true"[\s\S]*?前一次思考[\s\S]*?data-slot="chat-run-pause"[\s\S]*?已暂停[\s\S]*?接着思考/);
+            expect(markup.match(/data-slot="chat-run-pause"/g)).toHaveLength(1);
+        }
+    }
+});
+
+test.each([false, true])('new input gets a new exchange after a run without text (compaction: %s)', (compacted) => {
+    const event = eventFactory();
+    const previous = 'previous';
+    const next = 'next';
+    const compaction = { compactionId: 'compact', trigger: 'automatic' } as const;
+    const firstRun = [
+        event({ type: 'run.started', runId: previous, payload: null }, undefined, 1_000),
+        event({ type: 'message.ended', runId: previous, payload: { role: 'user', messageId: 'question', content: [textPart('idworker')] } }),
+        event({ type: 'tool.call.ready', runId: previous, payload: { toolCallId: 'old-read', messageId: 'work', toolName: 'read_before' } }),
+        event({ type: 'tool.execution.ended', runId: previous, payload: { toolCallId: 'old-read', status: 'succeeded' } }),
+        ...(compacted ? [
+            event({ type: 'context.compaction.started', runId: previous, payload: compaction }),
+            event({ type: 'context.compaction.ended', runId: previous, payload: { ...compaction, status: 'succeeded' } }),
+        ] : []),
+        event({ type: 'run.ended', runId: previous, payload: { status: 'cancelled' } }, undefined, 6_000),
+    ];
+    const secondRun = [
+        event({ type: 'run.started', runId: next, payload: null }, undefined, 9_000),
+        event({ type: 'message.ended', runId: next, payload: { role: 'user', messageId: 'hi', content: [textPart('hi')] } }),
+        event({ type: 'tool.call.ready', runId: next, payload: { toolCallId: 'new-read', messageId: 'work', toolName: 'read_after' } }),
+        event({ type: 'run.ended', runId: next, payload: { status: 'succeeded' } }, undefined, 11_000),
+    ];
+    const session = new AgentEventSession();
+    firstRun.forEach(session.receive);
+    const pending = startChatRun(session.getSnapshot(), 'pending', 9_000, { prompt: 'hi' });
+    session.receive(secondRun[0]);
+    const beforeUserEvent = session.getSnapshot();
+    secondRun.slice(1, -1).forEach(session.receive);
+    for (const state of [pending, beforeUserEvent, session.getSnapshot(), createHistoryState([...firstRun, ...secondRun])]) {
+        const exchanges = renderToStaticMarkup(<ChatWindow state={state} />).split('data-slot="chat-exchange"').slice(1);
+        expect(exchanges).toHaveLength(2);
+        const [prior, current] = exchanges;
+        expect(prior).toMatch(/data-navigation-label="idworker"[\s\S]*?用时 5秒[\s\S]*?read_before/);
+        expect(prior.includes('已压缩上下文')).toBe(compacted);
+        expect(prior).not.toContain('data-slot="chat-run-loading"');
+        if (state !== beforeUserEvent) expect(current).toContain('data-navigation-label="hi"');
+        expect(current).not.toMatch(/read_before|chat-compaction/);
+        expect(current).toContain(state.status === 'running' ? 'data-slot="chat-run-loading"' : '用时 2秒');
+    }
+});
+
+test('consecutive resumed runs share pause history until an assistant answer closes the group', () => {
+    const event = eventFactory();
+    const history = ['first', 'second', 'third', 'answered', 'later'].flatMap((runId, index) => {
+        const startedAt = index * 10_000;
+        const content = index < 3
+            ? [{ kind: 'thinking_summary' as const, partIndex: 0, text: `思考 ${runId}` }, textPart(' ', 1)]
+            : [textPart(`回答 ${runId}`)];
+        return [
+            { ...event({ type: 'run.started', runId, payload: null }, undefined, startedAt), resumed: index > 0 },
+            event({ type: 'message.ended', runId, payload: { role: 'assistant', messageId: runId, content } }),
+            event({ type: 'run.ended', runId, payload: { status: index === 1 || index === 2 ? 'cancelled' : 'succeeded' } }, undefined, startedAt + 1_000),
+        ];
+    });
+    const session = new AgentEventSession();
+    history.forEach(session.receive);
+    for (const state of [session.getSnapshot(), createHistoryState(history)]) {
+        const markup = renderToStaticMarkup(<ChatWindow state={state} />);
+        const exchanges = markup.split('data-slot="chat-exchange"').slice(1);
+        expect(exchanges).toHaveLength(2);
+        const [answered, later] = exchanges;
+        expect(answered).toContain('用时 4秒');
+        expect(answered).toContain('回答 answered');
+        const folded = answered.slice(answered.indexOf('aria-hidden="true"', answered.indexOf('aria-controls=')), answered.indexOf('data-slot="chat-final-answer"'));
+        expect(folded.split('data-slot="chat-run-pause"')).toHaveLength(3);
+        expect(later).toContain('用时 1秒');
+        expect(later).toContain('回答 later');
+        expect(later).not.toContain('data-slot="chat-run-pause"');
+    }
+});
+
+test('history shows one compaction badge after the execution record even if the last attempt never ended', () => {
+    const event = eventFactory();
+    const history = ['first', 'second', 'third'].flatMap((runId) => {
+        const shake = { compactionId: `${runId}-shake`, trigger: 'automatic', strategy: 'shake' } as const;
+        const full = { compactionId: `${runId}-full`, trigger: 'automatic', strategy: 'context-full' } as const;
+        return [
+            event({ type: 'run.started', runId, payload: null }),
+            event({ type: 'message.ended', runId, payload: { role: 'user', messageId: runId, content: [textPart(runId)] } }),
+            event({ type: 'tool.call.ready', runId, payload: { toolCallId: 'read', messageId: 'work', toolName: 'read' } }),
+            event({ type: 'tool.execution.ended', runId, payload: { toolCallId: 'read', status: 'succeeded' } }),
+            event({ type: 'context.compaction.started', runId, payload: shake }),
+            event({ type: 'context.compaction.ended', runId, payload: {
+                ...shake, status: 'skipped', error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
+            } }),
+            event({ type: 'context.compaction.started', runId, payload: full }),
+            ...(runId === 'third' ? [] : [
+                event({ type: 'context.compaction.ended', runId, payload: { ...full, status: 'succeeded' } }),
+                event({ type: 'message.ended', runId, payload: { role: 'assistant', messageId: 'answer', content: [textPart('完成')] } }),
+                event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+            ]),
+        ];
+    });
+    const markup = renderToStaticMarkup(<ChatWindow state={createHistoryState(history)} />);
+    const exchanges = markup.split('data-slot="chat-exchange"').slice(1);
+    expect(exchanges).toHaveLength(3);
+    for (const exchange of exchanges.slice(0, 2)) {
+        expect(exchange.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(exchange.match(/class="h-px flex-1 bg-border\/70"/g)).toHaveLength(2);
+        expect(exchange).toMatch(/data-badge-label="true"[^>]*>已压缩上下文<\/span>/);
+        expect(exchange).toMatch(/用时 [\s\S]*?>read<\/[\s\S]*?data-slot="chat-compaction"/);
+        expect(exchange).not.toContain('已跳过上下文压缩');
+    }
+    expect(exchanges[2].match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+    expect(exchanges[2]).not.toContain('已跳过上下文压缩');
+    expect(exchanges[2]).toContain('上下文压缩未记录结果');
+    expect(markup).toContain('运行未记录结束');
+    expect(markup).not.toContain('data-slot="chat-compaction-progress"');
+});
+
+test.each(['failed', 'skipped'] as const)('automatic strategy fallbacks keep one live badge when the final strategy is %s', (status) => {
+    const event = eventFactory();
+    const runId = 'fallback-chain';
+    const start = event({ type: 'run.started', runId, payload: null });
+    const tool = [
+        event({ type: 'tool.call.ready', runId, payload: { toolCallId: 'read', messageId: 'work', toolName: 'read' } }),
+        event({ type: 'tool.execution.ended', runId, payload: { toolCallId: 'read', status: 'succeeded' } }),
+    ];
+    const strategies = [
+        { strategy: 'snapcompact', status: 'failed' },
+        { strategy: 'handoff', status: 'failed' },
+        { strategy: 'shake', status: 'skipped' },
+    ] as const;
+    const fallbacks = strategies.flatMap(({ strategy, status }) => {
+        const payload = { compactionId: strategy, trigger: 'automatic', strategy } as const;
+        return [
+            event({ type: 'context.compaction.started', runId, payload: { ...payload, reason: 'incomplete' } }),
+            event({ type: 'context.compaction.ended', runId, payload: {
+                ...payload, status, willRetry: false, error: { message: `${strategy}; trying the next preferred compaction method.` },
+            } }),
+        ];
+    });
+    const payload = { compactionId: 'full', trigger: 'automatic', strategy: 'context-full' } as const;
+    const full = event({ type: 'context.compaction.started', runId, payload: { ...payload, reason: 'incomplete' } });
+    const session = new AgentEventSession();
+    const render = (state = session.getSnapshot()) => renderToStaticMarkup(<ChatWindow state={state} />);
+    [start, ...tool].forEach(session.receive);
+    for (const attempt of [...fallbacks, full]) {
+        session.receive(attempt);
+        const markup = render();
+        expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(markup).toMatch(/>read<\/[\s\S]*?data-slot="chat-compaction"[\s\S]*?data-slot="chat-compaction-progress"/);
+        expect(markup).not.toContain('上下文压缩失败');
+        expect(markup).not.toContain('已跳过上下文压缩');
+        expect(markup).not.toMatch(/snapcompact|handoff|shake|context-full/);
+    }
+
+    const completed = event({ type: 'context.compaction.ended', runId, payload: { ...payload, status } });
+    session.receive(completed);
+    for (const markup of [render(), render(createHistoryState([start, ...tool, ...fallbacks, full, completed]))]) {
+        expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(markup).toMatch(/data-slot="chat-compaction"[\s\S]*?role="status"[\s\S]*?>上下文压缩失败<\//);
+        expect(markup).not.toContain('data-slot="chat-compaction-progress"');
+        expect(markup).not.toContain('context-full');
+        expect(markup).not.toContain('已压缩上下文');
+    }
+});
+
+test.each(['automatic', 'manual'] as const)('a terminal skipped %s compaction shows failure', (trigger) => {
+    const event = eventFactory();
+    const runId = 'skipped-compaction';
+    const payload = { compactionId: 'skipped', trigger };
+    const session = new AgentEventSession();
+    const history = [event({ type: 'run.started', runId, payload: null })];
+    const started = event({ type: 'context.compaction.started', runId, payload });
+    const skipped = event({ type: 'context.compaction.ended', runId, payload: { ...payload, status: 'skipped' } });
+
+    [...history, started].forEach(session.receive);
+    expect(renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />)).toContain('data-slot="chat-compaction-progress"');
+    session.receive(skipped);
+
+    const standalone = event({ type: 'context.compaction.ended', payload: { ...payload, compactionId: 'standalone', status: 'skipped' } });
+    const ended = event({ type: 'run.ended', runId, payload: { status: 'succeeded' } });
+    for (const state of [session.getSnapshot(), createHistoryState([...history, started, skipped, ended]), createHistoryState([standalone])]) {
+        const markup = renderToStaticMarkup(<ChatWindow state={state} />);
+        expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(markup).toContain('上下文压缩失败');
+        expect(markup).not.toContain('data-slot="chat-compaction-progress"');
+    }
+});
+
+test.each(['succeeded', 'cancelled'] as const)('a skipped automatic fallback resolves to one badge when the run is %s', (status) => {
+    const event = eventFactory();
+    const runId = 'interrupted-fallback';
+    const payload = { compactionId: 'shake', trigger: 'automatic', strategy: 'shake' } as const;
+    const session = new AgentEventSession();
+    const history = [
+        event({ type: 'run.started', runId, payload: null }),
+        event({ type: 'context.compaction.started', runId, payload: { ...payload, reason: 'overflow' } }),
+        event({ type: 'context.compaction.ended', runId, payload: {
+            ...payload, status: 'skipped', willRetry: false,
+            error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
+        } }),
+    ];
+    history.forEach(session.receive);
+    const render = () => renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(1);
+
+    if (status === 'succeeded') {
+        const full = { ...payload, compactionId: 'full', strategy: 'context-full' } as const;
+        const started = event({ type: 'context.compaction.started', runId, payload: { ...full, reason: 'overflow' } });
+        session.receive(started);
+        expect(render().match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(1);
+        const completed = event({ type: 'context.compaction.ended', runId, payload: { ...full, status: 'succeeded', willRetry: true } });
+        session.receive(completed);
+        history.push(started, completed);
+    }
+    const ended = event({ type: 'run.ended', runId, payload: { status } });
+    session.receive(ended);
+    for (const markup of [render(), renderToStaticMarkup(<ChatWindow state={createHistoryState([...history, ended])} />)]) {
+        expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        expect(markup).toContain(status === 'succeeded' ? '已压缩上下文' : '上下文压缩失败');
+        expect(markup).not.toContain('已跳过上下文压缩');
+        expect(markup).not.toContain('data-slot="chat-compaction-progress"');
+    }
+});
+
+test('adjacent automatic skips share a compaction even without a fallback message', () => {
+    const event = eventFactory();
+    const runId = 'skipped-strategies';
+    const start = event({ type: 'run.started', runId, payload: null });
+    const attempts = ['shake', 'context-full'].flatMap((strategy) => {
+        const payload = { compactionId: strategy, trigger: 'automatic', strategy } as const;
+        return [
+            event({ type: 'context.compaction.started', runId, payload }),
+            event({ type: 'context.compaction.ended', runId, payload: { ...payload, status: 'skipped' } }),
+        ];
+    });
+    const session = new AgentEventSession();
+    session.receive(start);
+    for (const attempt of attempts) {
+        session.receive(attempt);
+        const markup = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+        expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+        if (attempt.type === 'context.compaction.started') expect(markup).not.toContain('上下文压缩失败');
+    }
+    const markup = renderToStaticMarkup(<ChatWindow state={createHistoryState([start, ...attempts])} />);
+    expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+    expect(markup).toContain('上下文压缩失败');
+});
+
+test('compaction stays between the tool events that bracket its start, during a run and in history', () => {
+    const event = eventFactory();
+    const runId = 'mid-run-compaction';
+    const payload = { compactionId: 'compact', trigger: 'automatic', strategy: 'context-full' } as const;
+    const prefix = [
+        event({ type: 'run.started', runId, payload: null }),
+        event({ type: 'tool.call.ready', runId, payload: { toolCallId: 'before', messageId: 'work', toolName: 'read_before' } }),
+        event({ type: 'tool.execution.ended', runId, payload: { toolCallId: 'before', status: 'succeeded' } }),
+        event({ type: 'context.compaction.started', runId, payload }),
+        event({ type: 'tool.call.ready', runId, payload: { toolCallId: 'after', messageId: 'work', toolName: 'read_after' } }),
+    ];
+    const terminal = [
+        event({ type: 'context.compaction.ended', runId, payload: { ...payload, status: 'succeeded' } }),
+        event({ type: 'tool.execution.ended', runId, payload: { toolCallId: 'after', status: 'succeeded' } }),
+        event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+    ];
+    const session = new AgentEventSession();
+    prefix.forEach(session.receive);
+    const live = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    const history = renderToStaticMarkup(<ChatWindow state={createHistoryState([...prefix, ...terminal])} />);
+    expect(live).toMatch(/read_before[\s\S]*?data-slot="chat-compaction-progress"[\s\S]*?read_after/);
+    expect(history).toMatch(/read_before[\s\S]*?已压缩上下文[\s\S]*?read_after/);
+    expect(history).not.toContain('data-slot="chat-tool-group"');
+});
+
+test('live compaction progress ends on completion or when its run stops', () => {
+    const event = eventFactory();
+    const session = new AgentEventSession();
+    const runId = 'live-compaction';
+    const first = { compactionId: 'first', trigger: 'automatic' } as const;
+    const second = { compactionId: 'second', trigger: 'automatic' } as const;
+    const render = () => renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    session.receive(event({ type: 'run.started', runId, payload: null }));
+    session.receive(event({ type: 'context.compaction.started', runId, payload: first }));
+    const pending = render();
+    expect(pending.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
+    expect(pending).toMatch(/data-badge-icon[^>]*><svg[^>]*lucide-loader-circle[^>]*motion-safe:animate-spin/);
+    expect(pending).toMatch(/data-slot="chat-compaction"[\s\S]*?data-slot="chat-compaction-progress"[\s\S]*?role="status"/);
+    expect(pending).toContain('[&amp;&gt;span&gt;span.invisible]:hidden');
+    session.receive(event({ type: 'context.compaction.ended', runId, payload: { ...first, status: 'succeeded' } }));
+    expect(render()).toContain('已压缩上下文');
+    expect(render()).not.toContain('data-slot="chat-compaction-progress"');
+    expect(render()).not.toContain('motion-safe:animate-spin');
+    session.receive(event({ type: 'context.compaction.started', runId, payload: second }));
+    session.receive(event({ type: 'run.ended', runId, payload: { status: 'cancelled' } }));
+    expect(render()).toContain('上下文压缩未记录结果');
+    expect(render()).toContain('已暂停');
+    expect(render()).not.toContain('data-slot="chat-compaction-progress"');
+});
+
+test('concurrent compactions finish independently and keep their run when the end omits it', () => {
+    const event = eventFactory();
+    const session = new AgentEventSession();
+    const runId = 'live-compaction';
+    const first = { compactionId: 'first', trigger: 'automatic', strategy: 'context-full' } as const;
+    const second = { compactionId: 'second', trigger: 'manual' } as const;
+    const render = () => renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+
+    session.receive(event({ type: 'run.started', runId, payload: null }));
+    session.receive(event({ type: 'context.compaction.started', runId, payload: first }));
+    session.receive(event({ type: 'context.compaction.started', runId, payload: second }));
+    expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(2);
+
+    session.receive(event({ type: 'context.compaction.ended', payload: {
+        compactionId: first.compactionId, trigger: first.trigger, status: 'failed',
+    } }));
+    expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(1);
+    expect(render()).toContain('上下文压缩失败');
+    expect(render()).not.toContain('context-full');
+    expect(session.getSnapshot().compactions[first.compactionId]?.runId).toBe(runId);
+
+    session.receive(event({ type: 'context.compaction.ended', payload: { ...second, status: 'cancelled' } }));
+    expect(render()).toContain('上下文压缩已取消');
+    expect(render()).not.toContain('data-slot="chat-compaction-progress"');
+});
+
+test('internal resume instructions are hidden during execution and in saved history', () => {
+    const event = eventFactory();
+    const runId = 'resume';
+    const history = [
+        event({ type: 'run.started', runId, payload: null }),
+        event({ type: 'message.ended', runId, payload: { messageId: 'directive', role: 'system', content: [textPart('<system-notice>Continue.</system-notice>')] } }),
+        event({ type: 'message.ended', runId, payload: { messageId: 'answer', role: 'assistant', content: [textPart('继续处理任务')] } }),
+    ];
+    const session = new AgentEventSession();
+    history.forEach(session.receive);
+    const live = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    const saved = renderToStaticMarkup(<ChatWindow state={createHistoryState([
+        ...history, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+    ])} />);
+
+    for (const html of [live, saved]) {
+        expect(html).toContain('继续处理任务');
+        expect(html).not.toContain('system-notice');
+        expect(html).not.toContain('data-navigation-label');
+    }
+    expect(saved).not.toContain('data-slot="chat-run-history"');
+});
+
+test('the composer switches its primary control between send, resume and stop', () => {
+    const resumeAction = { label: 'Continue', onClick: () => {} };
+    const resumed = renderToStaticMarkup(<PromptInput resumeAction={resumeAction} />);
+    expect(resumed.match(/<button\b/g)).toHaveLength(1);
+    expect(resumed).toMatch(/<button[^>]*type="button"[^>]*aria-label="Continue"/);
+    expect(resumed).toContain('lucide-play');
+    const unavailable = renderToStaticMarkup(<PromptInput resumeAction={{ label: 'Continue', title: 'Context unavailable' }} />);
+    expect(unavailable).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Continue"/);
+    expect(unavailable).toContain('title="Context unavailable"');
+    const draft = renderToStaticMarkup(<PromptInput resumeAction={resumeAction} value="New question" />);
+    expect(draft).toMatch(/<button[^>]*type="submit"[^>]*aria-label="beui.promptInput.send"/);
+    expect(draft).toContain('lucide-arrow-up');
+    const running = renderToStaticMarkup(<PromptInput resumeAction={resumeAction} loading onStop={() => {}} />);
+    expect(running).toContain('aria-label="beui.promptInput.stop"');
+    expect(running).toContain('lucide-square');
+});
 
 function messageMarkup(html: string) {
     return html.match(/<article\b[\s\S]*?<\/article>/g)?.join('') ?? '';
@@ -480,8 +1006,6 @@ test('agent loading label follows events through thinking, tools, answer prepara
     chat.receive({ type: 'turn_start' });
     chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start', contentIndex: 0 } });
     expectLabel('思考中');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
-    expectLabel('准备回答');
     chat.receive({
         type: 'message_update',
         assistantMessageEvent: { type: 'toolcall_start', contentIndex: 1, id: 'search', toolName: 'web_search' },
@@ -495,8 +1019,6 @@ test('agent loading label follows events through thinking, tools, answer prepara
     expectLabel('准备回答');
     chat.receive({ type: 'turn_end', stopReason: 'toolUse' });
     chat.receive({ type: 'turn_start' });
-    expectLabel('准备回答');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } });
     expectLabel('准备回答');
     chat.receive({
         type: 'message_update',
@@ -521,7 +1043,7 @@ test('agent loading label follows events through thinking, tools, answer prepara
         assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: '最后回答' },
     });
     expectLabel('正在回答');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_end', contentIndex: 2 } });
+    chat.receive({ type: 'message_end', message: { role: 'assistant' } });
     expectLabel('正在收尾');
     chat.receive({ type: 'done' });
     expect(renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />)).not.toContain('data-slot="chat-run-loading"');
@@ -537,7 +1059,7 @@ test('intermediate thinking completion never displays a fake zero-second run dur
     expect(html).not.toContain('beui.agentActivity.summary.thoughtFor');
 });
 
-test('thinking stays visible while streaming and collapses as soon as thinking ends', () => {
+test('thinking stays visible while streaming and collapses when its message ends', () => {
     const chat = new ChatSession();
     chat.receive({ type: 'turn_start' });
     chat.receive({
@@ -554,7 +1076,7 @@ test('thinking stays visible while streaming and collapses as soon as thinking e
         type: 'message_update',
         assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '，刚完成的思考内容' },
     });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
+    chat.receive({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '正在思考，刚完成的思考内容' }] } });
     chat.receive({ type: 'tool_execution_start', toolCallId: 'next-tool', toolName: 'read_file' });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     const thinking = html.match(/<div data-state="(?:open|closed)" data-content="text"[\s\S]*?<\/button>/)?.[0];
@@ -671,7 +1193,7 @@ test('thinking inside a completed execution record keeps its own disclosure cont
     expect(html).toContain('可独立收起的思考正文');
 });
 
-test('a final turn without text never promotes an earlier answer to final', () => {
+test.each([false, true])('a final turn without text never promotes an earlier answer to final (cancelled: %s)', (aborted) => {
     const chat = new ChatSession(() => 0);
     chat.receive({ type: 'turn_start' });
     chat.receive({ type: 'message_end', message: { role: 'assistant', timestamp: 1, content: '中间说明' } });
@@ -680,18 +1202,31 @@ test('a final turn without text never promotes an earlier answer to final', () =
         type: 'message_end',
         message: { role: 'assistant', timestamp: 2, content: [{ type: 'thinking', thinking: '最后思考' }] },
     });
-    chat.receive({ type: 'done' });
+    chat.receive({ type: 'done', aborted });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     expect(html).toContain('data-slot="chat-run-history"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('用时 0秒');
     expect(html).not.toContain('data-slot="chat-final-answer"');
     expect(html).toContain('中间说明');
     expect(html).toContain('最后思考');
     expect(html).not.toContain('beui.streamingResponse.copy');
+
+    chat.receive({ type: 'turn_start' });
+    const continuing = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
+    expect(continuing.indexOf('data-slot="chat-run-loading"')).toBeGreaterThan(continuing.indexOf('中间说明'));
+    chat.receive({ type: 'message_end', message: { role: 'assistant', content: '下次运行的结果' } });
+    chat.receive({ type: 'done' });
+    const next = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
+    expect(next.match(/用时 0秒/g)).toHaveLength(2);
 });
 
-test('failed and cancelled runs keep partial content visible', () => {
+test('cancellation folds earlier turns and keeps the final partial answer visible', () => {
     for (const aborted of [true, false]) {
         const chat = new ChatSession(() => 0);
+        chat.receive({ type: 'turn_start' });
+        chat.receive({ type: 'message_end', message: { role: 'assistant', content: '前轮回答' } });
+        chat.receive({ type: 'turn_end' });
         chat.receive({ type: 'turn_start' });
         chat.receive({
             type: 'message_end',
@@ -699,7 +1234,19 @@ test('failed and cancelled runs keep partial content visible', () => {
         });
         chat.receive({ type: 'agent_settled', aborted });
         const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
-        expect(html).not.toContain('data-slot="chat-run-history"');
+        if (aborted) {
+            const historyStart = html.indexOf('data-slot="chat-run-history"');
+            const answerStart = html.indexOf('data-slot="chat-final-answer"');
+            expect(historyStart).toBeGreaterThan(-1);
+            expect(answerStart).toBeGreaterThan(historyStart);
+            const history = html.slice(historyStart, answerStart);
+            expect(history).toContain('aria-hidden="true"');
+            expect(history).toContain('前轮回答');
+            expect(history).not.toContain('未完成的回答');
+            expect(html.slice(answerStart)).toContain('未完成的回答');
+        } else {
+            expect(html).not.toContain('data-slot="chat-run-history"');
+        }
         expect(html).toContain('未完成的回答');
         expect(html).not.toContain('beui.streamingResponse.copy');
         expect(chat.getSnapshot().runs[0]).toMatchObject({ endedAt: 0, status: aborted ? 'cancelled' : 'error' });

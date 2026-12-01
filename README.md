@@ -119,7 +119,7 @@ export default {
 - 不向渲染层暴露任意 SQL。重查询建议放到 utility/worker 进程，避免阻塞主进程事件循环。
 
 `desktop.session` 提供 `create({ id, title })`、`list()` 和 `delete(id)`。
-`id` 由调用方提供且不可重复，`storage` 记录会话日志路径，`requestid` 记录最近一次成功压缩所属的请求 ID（未压缩时为 `NULL`）。删除记录不会删除文件。
+`id` 由调用方提供且不可重复，可使用小写字母、数字、连字符和下划线，长度为 1–128 个字符。Agent Core 使用同一个文件 store，按会话 ID 读写 `sessions/rollout-<会话ID>.jsonl`。`storage` 记录文件路径。删除记录会保留文件。
 
 ## LowDB
 

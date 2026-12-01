@@ -1,6 +1,7 @@
-import { createChatState, finishChatState, reduceChatEvent } from './events.ts';
+import { createChatState, finishChatState, reduceChatEvent, settleChatCompactions } from './events.ts';
 import { createHistoryState } from './history.ts';
-import type { ChatEvent, ChatEventSource, ChatHistoryRun, ChatState } from './types.ts';
+import type { ChatRuntimeEvent, ChatRuntimeHistoryEvent } from '~/service/chat/chatRuntime.events.ts';
+import type { ChatEventSource, ChatState } from './types.ts';
 
 /** Events apply synchronously; React observes the latest state at most once per frame. */
 export class ChatSession {
@@ -21,7 +22,7 @@ export class ChatSession {
         };
     };
 
-    restoreHistory = (load: () => Promise<ChatHistoryRun[]>, refresh = false): Promise<void> => {
+    restoreHistory = (load: () => Promise<ChatRuntimeHistoryEvent[]>, refresh = false): Promise<void> => {
         if (this.controller || this.state.status === 'running') return Promise.resolve();
         if (this.historyLoad) return this.historyLoad;
         if (!refresh && (this.historyLoaded || this.state.runs.length || this.state.messages.length)) return Promise.resolve();
@@ -53,39 +54,41 @@ export class ChatSession {
     }
 
     /** Also usable directly from an existing task subscription: job.events.event(chat.receive). */
-    receive = (event: ChatEvent): void => {
-        this.publish(reduceChatEvent(this.state, event, this.now));
+    receive = (event: ChatRuntimeEvent): void => {
+        this.publish(reduceChatEvent(this.state, event));
     };
 
     /** Initialize an empty session once; subsequent live events append normally. */
     loadHistory: {
-        (history: ChatHistoryRun[]): void;
-        <T>(data: T, adapt: (data: T) => ChatHistoryRun[]): void;
-    } = <T>(data: T, adapt?: (data: T) => ChatHistoryRun[]): void => {
+        (history: ChatRuntimeHistoryEvent[]): void;
+        <T>(data: T, adapt: (data: T) => ChatRuntimeHistoryEvent[]): void;
+    } = <T>(data: T, adapt?: (data: T) => ChatRuntimeHistoryEvent[]): void => {
         if (this.controller || this.state.runs.length || this.state.messages.length) {
             throw new Error('Chat history can only be loaded into an empty session');
         }
-        this.publish(createHistoryState(adapt ? adapt(data) : (data as unknown as ChatHistoryRun[])));
+        this.publish(createHistoryState(adapt ? adapt(data) : (data as ChatRuntimeHistoryEvent[])));
     };
 
     run = async (source: ChatEventSource): Promise<void> => {
         if (this.controller) return;
         const controller = (this.controller = new AbortController());
-        this.receive({ type: 'agent_start' });
+        this.publish({ ...this.state, status: 'running', error: undefined, activity: { phase: 'preparing' } });
+        const previousRun = this.state.runs.at(-1)?.id;
+        const finish = (status: 'complete' | 'cancelled' | 'error', error?: string) => {
+            const currentRun = this.state.runs.at(-1)?.id;
+            const state = currentRun === previousRun
+                ? { ...this.state, status, error, activity: undefined }
+                : finishChatState(this.state, status, error, this.now());
+            this.publish({ ...state, compactions: settleChatCompactions(state.compactions) });
+        };
         try {
             await source((event) => {
                 if (!controller.signal.aborted) this.receive(event);
             }, controller.signal);
-            this.publish(finishChatState(this.state, controller.signal.aborted ? 'cancelled' : 'complete', undefined, this.now));
+            finish(controller.signal.aborted ? 'cancelled' : 'complete');
         } catch (cause) {
-            this.publish(
-                finishChatState(
-                    this.state,
-                    controller.signal.aborted ? 'cancelled' : 'error',
-                    controller.signal.aborted ? undefined : cause instanceof Error ? cause.message : String(cause),
-                    this.now,
-                ),
-            );
+            const error = cause instanceof Error ? cause.message : String(cause);
+            finish(controller.signal.aborted ? 'cancelled' : 'error', controller.signal.aborted ? undefined : error);
         } finally {
             this.controller = undefined;
         }

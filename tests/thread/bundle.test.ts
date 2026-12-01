@@ -46,11 +46,11 @@ test('only the Bun worker imports the agent SDK and only the Bun pool owns the s
     for (const file of ['main.cjs', 'preload.cjs', 'thread-utility.cjs', 'thread-pool.mjs']) {
         const output = outputs.get(file)!;
         expect(output).toBeDefined();
-        expect(output.imports.map(({ path }) => path).join(' ')).not.toMatch(/@wali\/agent-core|@oh-my-pi|\bbun:/);
+        expect(output.imports.map(({ path }) => path).join(' ')).not.toMatch(/@centlu\/agent-core|@oh-my-pi|\bbun:/);
         expect(Object.keys(output.inputs).join(' ')).not.toMatch(/@oh-my-pi|chatRuntime\.worker\.ts/);
         expect(Object.keys(output.inputs).includes('electron/thread/pool.ts')).toBe(file === 'thread-pool.mjs');
     }
-    expect(outputs.get('thread-worker.mjs')?.imports).toContainEqual(expect.objectContaining({ path: '@wali/agent-core', external: true }));
+    expect(outputs.get('thread-worker.mjs')?.imports).toContainEqual(expect.objectContaining({ path: '@centlu/agent-core', external: true }));
 });
 
 test('chat view delegates HTTP and SSE to the Electron service', async () => {
@@ -81,7 +81,7 @@ test.each(['shared', 'main', 'worker'])('one generated file: %s view contains on
         write: false,
         bundle: true,
         platform: view === 'shared' ? 'browser' : 'node',
-        external: ['electron', '@wali/agent-core'],
+        external: ['electron', '@centlu/agent-core', 'bun:sqlite'],
         alias: { '~': path.resolve('.') },
         plugins: [ipcModulesPlugin()],
     });

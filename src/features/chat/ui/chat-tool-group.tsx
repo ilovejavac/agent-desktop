@@ -20,7 +20,7 @@ export function groupConsecutiveTools(messages: ChatMessage[]): ToolGroups {
         }
         for (const block of message.blocks) {
             if (block.type !== 'tool') {
-                if (!block.text.trim()) continue;
+                if (block.type !== 'image' && !block.text.trim()) continue;
                 if (current) current.followedByContent = true;
                 current = undefined;
             } else if (current) {

@@ -14,6 +14,7 @@ import { type RefObject, useEffect } from 'react';
  * activation too, so the gesture only closes.
  */
 export type DismissBehavior = 'pass-through' | 'consume';
+export type DismissReason = 'escape' | 'pointer';
 
 export interface DismissOptions {
     /** Default `"pass-through"`. */
@@ -81,7 +82,7 @@ function consumeActivation(source: Event) {
  */
 export function useDismiss(
     open: boolean,
-    onDismiss: () => void,
+    onDismiss: (reason: DismissReason) => void,
     ref: RefObject<HTMLElement | SVGElement | null> | null,
     { behavior = 'pass-through', escape: dismissOnEscape = true, ignore }: DismissOptions = {},
 ) {
@@ -89,7 +90,7 @@ export function useDismiss(
         if (!open) return;
         const inside = (target: Element) => Boolean(ref?.current?.contains(target)) || Boolean(ignore?.(target));
         const onKey = (event: KeyboardEvent) => {
-            if (dismissOnEscape && event.key === 'Escape') onDismiss();
+            if (dismissOnEscape && event.key === 'Escape') onDismiss('escape');
         };
         const onPointer = (event: PointerEvent) => {
             const target = event.target as Element | null;
@@ -100,7 +101,7 @@ export function useDismiss(
             if (behavior === 'consume' && !claimedByAnotherScope(inside, target)) {
                 consumeActivation(event);
             }
-            onDismiss();
+            onDismiss('pointer');
         };
         openScopes.add(inside);
         window.addEventListener('keydown', onKey);

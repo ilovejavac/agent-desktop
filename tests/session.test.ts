@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -34,23 +33,10 @@ test('starts with an empty session list', () => {
 
 test('persists a session across worker processes', () => {
     withDatabase((filename, directory) => {
-        const session = callSession(filename, 'session.create({ id: "chat-1", title: "Today" })',
-            'Date = class extends Date { constructor() { super(2026, 10, 5); } };') as SessionStore;
-        expect(path.dirname(session.storage)).toBe(path.join(directory, 'sessions', '2026', '11', '05'));
-        expect(session.requestid).toBeNull();
+        const session = callSession(filename, 'session.create({ id: "chat-1", title: "Today" })') as SessionStore;
+        expect(path.dirname(session.storage)).toBe(path.join(directory, 'sessions'));
+        expect(path.basename(session.storage)).toBe('rollout-chat-1.jsonl');
         expect(callSession(filename, 'session.list()')).toEqual([session]);
-    });
-});
-
-test('adds a nullable compaction request ID to existing session records', () => {
-    withDatabase((filename, directory) => {
-        const legacy = { id: 'chat-1', title: 'Legacy', storage: path.join(directory, 'chat-history', 'legacy.jsonl') };
-        const db = new Database(filename);
-        db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, storage TEXT NOT NULL) STRICT');
-        db.run('INSERT INTO sessions VALUES (?, ?, ?)', [legacy.id, legacy.title, legacy.storage]);
-        db.close();
-
-        expect(callSession(filename, 'session.list()')).toEqual([{ ...legacy, requestid: null }]);
     });
 });
 
@@ -78,32 +64,21 @@ test('deletes session metadata without deleting the referenced file', () => {
     });
 });
 
-test('an isolated agent replaces the provisional title without overwriting a newer title', () => {
+test('a title request replaces the provisional title without overwriting a newer title', () => {
     withDatabase((filename) => {
         const originalSession = callSession(filename, 'session.create({ id: "chat-1", title: "First message" })') as SessionStore;
 
         const setup = `
-            import { mock } from 'bun:test';
             import { strict as assert } from 'node:assert';
-            mock.module('@wali/agent-core', () => ({
-                AgentSessionService: {
-                    async create({ tools, persistence, stream }) {
-                        assert.deepEqual(tools, []);
-                        assert.equal(persistence, undefined);
-                        return {
-                            async receive({ prompt }, { onMessageEnd }) {
-                                assert.ok(prompt.includes('First message with details'));
-                                await onMessageEnd({ role: 'user', content: prompt });
-                                await onMessageEnd({ role: 'assistant', content: [
-                                    { type: 'thinking', thinking: 'Do not use this' },
-                                    { type: 'text', text: '  A clearer title  ' },
-                                ] });
-                            },
-                            async close() {},
-                        };
-                    },
-                },
-            }));`;
+            globalThis.fetch = async (url, options) => {
+                assert.ok(url.endsWith('/responses'));
+                const request = JSON.parse(options.body);
+                assert.equal(JSON.parse(request.input), 'First message with details');
+                assert.equal(request.tools, undefined);
+                return Response.json({ output: [{ type: 'message', role: 'assistant', content: [
+                    { type: 'output_text', text: '  A clearer title  ' },
+                ] }] });
+            };`;
         const request = 'session.generateTitle("chat-1", "First message", "First message with details")';
         expect(callSession(filename, request, setup)).toBe(true);
         expect(callSession(filename, request, setup)).toBe(false);

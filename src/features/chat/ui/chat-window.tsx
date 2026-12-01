@@ -1,5 +1,5 @@
-import { useId, useState } from 'react';
-import { ChevronRight, FileText } from 'lucide-react';
+import { Fragment, useId, useState } from 'react';
+import { ChevronRight, FileText, LoaderCircle, Minimize2, Pause } from 'lucide-react';
 import { AgentActivity } from '@/shared/ui/agents/agent-activity';
 import { AgentDisclosure } from '@/shared/ui/agents/agent-disclosure.tsx';
 import { ReasoningText } from '@/shared/ui/agents/loading-states/reasoning-text.tsx';
@@ -13,11 +13,15 @@ import {
 } from '@/shared/ui/agents/message.tsx';
 import { StreamingResponse } from '@/shared/ui/agents/streaming-response.tsx';
 import { ToolResult } from '@/shared/ui/agents/tool-result.tsx';
-import type { ChatActivity, ChatBlock, ChatMessage, ChatRun, ChatState, ChatTextBlock } from '../model/types.ts';
+import { AnimatedBadge, type AnimatedBadgeStatus } from '@/shared/ui/motion/animated-badge.tsx';
+import type { ChatActivity, ChatBlock, ChatCompaction, ChatMessage, ChatRun, ChatState, ChatTextBlock } from '../model/types.ts';
 import { activityLabel, activityPhrases } from '../model/activity.ts';
 import { inputAttachmentFilename } from '../model/input-attachment.ts';
+import { hasAssistantText } from '../model/run-output.ts';
 import { ChatMarkdown } from './chat-markdown.tsx';
 import { ChatToolGroup, groupConsecutiveTools, type ToolGroups, toolTitle } from './chat-tool-group.tsx';
+
+const messageImageLabel = '消息图片';
 
 function ChatThinkingBlock({ block }: { block: ChatTextBlock }) {
     const working = block.status === 'streaming';
@@ -37,6 +41,10 @@ function ChatThinkingBlock({ block }: { block: ChatTextBlock }) {
 
 function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; showActions?: boolean }) {
     if (block.type === 'thinking') return <ChatThinkingBlock block={block} />;
+    if (block.type === 'image') {
+        if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(block.mimeType)) return null;
+        return <img alt={messageImageLabel} className="max-h-96 max-w-full rounded-md" src={`data:${block.mimeType};base64,${block.data}`} />;
+    }
     if (block.type === 'tool') {
         const running = block.status === 'pending' || block.status === 'running';
         return (
@@ -73,9 +81,13 @@ function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; sh
 
 const textOf = (message: ChatMessage) => message.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('');
 
-function userNavigationLabel(message: ChatMessage): string {
-    const text = textOf(message);
-    return inputAttachmentFilename(text) ?? text;
+function userNavigationLabel(messages: ChatMessage[]): string | undefined {
+    for (const message of messages) {
+        if (message.role !== 'user') continue;
+        const text = textOf(message).trim();
+        if (text) return inputAttachmentFilename(text) ?? text;
+        if (message.blocks.some((block) => block.type === 'image')) return messageImageLabel;
+    }
 }
 
 function ChatUserContent({ message }: { message: ChatMessage }) {
@@ -95,12 +107,13 @@ function ChatUserContent({ message }: { message: ChatMessage }) {
 
 function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMessage; toolGroups?: ToolGroups; actionBlock?: ChatBlock }) {
     return (
-        <Message from={message.role} data-turn={message.turn}>
+        <Message from={message.role === 'user' ? 'user' : 'assistant'} data-turn={message.turn}>
             <MessageContent className="min-w-0 w-full">
                 {message.role === 'user' ? (
                     <MessageBubble variant="soft">
                         <MessageBubbleContent>
                             <ChatUserContent message={message} />
+                            {message.blocks.filter((block) => block.type === 'image').map((block) => <ChatContentBlock key={block.index} block={block} />)}
                         </MessageBubbleContent>
                     </MessageBubble>
                 ) : (
@@ -119,7 +132,7 @@ function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMes
                                     );
                             }
                             return (
-                                <ChatContentBlock key={`${block.index}:${block.type}`} block={block} showActions={block === actionBlock} />
+                                <ChatContentBlock key={block.type === 'tool' ? block.toolCallId : `${block.index}:${block.type}`} block={block} showActions={block === actionBlock} />
                             );
                         })}
                         {message.error && (
@@ -152,162 +165,352 @@ function ChatAssistantMessages({
     );
 }
 
+function ChatActivityText({ activity, className = '' }: { activity?: ChatActivity; className?: string }) {
+    return (
+        <ReasoningText
+            phrases={activityPhrases(activity)}
+            variant="random"
+            shuffle
+            interval={3600}
+            indicator={<span />}
+            className={`[&>span:first-child]:hidden ${className}`}
+        />
+    );
+}
+
 function ChatRunLoading({ activity }: { activity?: ChatActivity }) {
     return (
-        <div data-slot="chat-run-loading" className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
-            <span
-                role="status"
-                aria-label={activityLabel(activity)}
-                className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+        <div data-slot="chat-run-loading" title={activity?.phase === 'retrying' ? `${activity.error} · ${activity.delayMs} ms` : undefined} className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
+            <span role="status" aria-label={activityLabel(activity)} className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                 <span data-slot="chat-activity-text" className="font-medium">
-                    <ReasoningText
-                        phrases={activityPhrases(activity)}
-                        variant="random"
-                        shuffle
-                        interval={3600}
-                        indicator={<span />}
-                        className="[&>span:first-child]:hidden"
-                    />
+                    <ChatActivityText activity={activity} />
                 </span>
             </span>
         </div>
     );
 }
 
-function ChatRunContent({ messages, run, activity }: { messages: ChatMessage[]; run?: ChatRun; activity?: ChatActivity }) {
-    const [open, setOpen] = useState(false);
+type ChatRunRecord = { run: ChatRun; messages: ChatMessage[] };
+type ChatExchange = [ChatRunRecord, ...ChatRunRecord[]];
+
+function runPauseLabel({ run, messages }: ChatRunRecord): string | undefined {
+    if (run.status !== 'cancelled') return;
+    if (run.endedAt === undefined) return '运行未记录结束';
+    return hasAssistantText(messages) ? '已停止' : '已暂停';
+}
+
+type ChatRunSection = { after?: ChatCompactionRecord; runs: { id: string; messages: ChatMessage[]; pause?: string }[] };
+
+function splitRunContent(exchange: ChatExchange, compactions: Map<string, ChatCompactionRecord[]>): ChatRunSection[] {
+    const sections: ChatRunSection[] = [{ runs: [] }];
+    for (const segment of exchange) {
+        const records = compactions.get(segment.run.id) ?? [];
+        const messagesBySection = Array.from({ length: records.length + 1 }, (): ChatMessage[] => []);
+        const sectionAt = (seq?: number) => seq === undefined ? 0 : records.findLastIndex((record) => record.seq < seq) + 1;
+        for (const message of segment.messages) {
+            if (message.role !== 'assistant') continue;
+            if (!records.length) {
+                messagesBySection[0].push(message);
+                continue;
+            }
+            const messageSection = sectionAt(message.seq);
+            const sectionsByMessage = new Map<number, ChatBlock[]>();
+            for (const block of message.blocks) {
+                const index = block.type === 'tool' && block.seq !== undefined ? sectionAt(block.seq) : messageSection;
+                const blocks = sectionsByMessage.get(index) ?? [];
+                blocks.push(block);
+                sectionsByMessage.set(index, blocks);
+            }
+            if (message.error && !sectionsByMessage.has(messageSection)) sectionsByMessage.set(messageSection, []);
+            for (const [index, blocks] of sectionsByMessage) {
+                messagesBySection[index].push({ ...message, blocks, error: index === messageSection ? message.error : undefined });
+            }
+        }
+        for (const [index, messages] of messagesBySection.entries()) {
+            if (index) sections.push({ after: records[index - 1], runs: [] });
+            const pause = index === records.length && segment !== exchange.at(-1) ? runPauseLabel(segment) : undefined;
+            if (messages.length || pause) sections.at(-1)!.runs.push({ id: segment.run.id, messages, pause });
+        }
+    }
+    return sections;
+}
+
+function ChatRunContent({ exchange, durationMs, compactions, activeRunId }: {
+    exchange: ChatExchange;
+    durationMs?: number;
+    compactions: Map<string, ChatCompactionRecord[]>;
+    activeRunId?: string;
+}) {
+    const last = exchange[exchange.length - 1];
+    const { run, messages } = last;
+    const settled = run.status === 'complete' || run.status === 'cancelled';
+    const [openRunId, setOpenRunId] = useState<string>();
     // Reopening a completed record resets nested disclosures to collapsed.
-    const [reviewing, setReviewing] = useState(run?.status === 'complete');
+    const [reviewing, setReviewing] = useState(settled);
     const contentId = useId();
     const triggerId = `${contentId}-trigger`;
-    const complete = run?.status === 'complete';
-    const expanded = !complete || open;
+    const expanded = !settled || openRunId === run.id;
     const assistants = messages.filter((message) => message.role === 'assistant');
-    const finalTurn = assistants.at(-1)?.turn;
+    const finalTurn = run.turns.at(-1)?.index ?? assistants.at(-1)?.turn;
+    const isFinalTurn = (message: ChatMessage) => message.turn === finalTurn;
     // Keep the same disclosure and message instances across completion so old
     // collapsed groups do not remount and flash open when the run settles.
-    const history = complete
-        ? assistants
-              .map((message) => ({
-                  ...message,
-                  blocks: message.blocks.filter((block) => message.turn !== finalTurn || block.type !== 'text'),
-              }))
-              .filter((message) => message.blocks.length || message.error)
-        : assistants;
-    const answers = complete
-        ? assistants
-              .filter((message) => message.turn === finalTurn)
-              .map((message) => ({ ...message, blocks: message.blocks.filter((block) => block.type === 'text') }))
-              .filter((message) => message.blocks.length)
-        : [];
-    const actionBlock = answers.at(-1)?.blocks.at(-1);
-    const seconds = run ? Math.max(0, Math.floor(((run.endedAt ?? run.startedAt) - run.startedAt) / 1000)) : 0;
+    const sections = splitRunContent(exchange, compactions).map(({ after, runs }) => ({
+        after,
+        history: runs.map(({ id, messages: full, pause }) => {
+            const visible = settled && id === run.id
+                ? full.map((message) => ({
+                    ...message,
+                    blocks: message.blocks.filter((block) => !isFinalTurn(message) || (block.type !== 'text' && block.type !== 'image')),
+                }))
+                : full;
+            return { id, full, visible, pause };
+        }),
+    }));
+    const historyIds = sections.flatMap(({ history }, index) => history.some(({ visible, pause }) =>
+        pause || visible.some((message) => message.blocks.length || message.error)) ? [`${contentId}-${index}`] : []);
+    const hasHistory = historyIds.length > 0;
+    const currentPause = runPauseLabel(last);
+    const actionBlock = run.status === 'complete' ? assistants.findLast((message) =>
+        isFinalTurn(message) && message.blocks.some((block) => block.type === 'text' || block.type === 'image'))?.blocks.findLast((block) =>
+        block.type === 'text' || block.type === 'image') : undefined;
+    const seconds = durationMs === undefined ? undefined : Math.floor(durationMs / 1000);
     const duration =
-        seconds < 60
-            ? `${seconds}秒`
-            : seconds < 3600
-              ? `${Math.floor(seconds / 60)}分 ${seconds % 60}秒`
-              : `${Math.floor(seconds / 3600)}小时 ${Math.floor((seconds % 3600) / 60)}分 ${seconds % 60}秒`;
+        seconds === undefined
+            ? undefined
+            : seconds < 60
+              ? `${seconds}秒`
+              : seconds < 3600
+                ? `${Math.floor(seconds / 60)}分 ${seconds % 60}秒`
+                : `${Math.floor(seconds / 3600)}小时 ${Math.floor((seconds % 3600) / 60)}分 ${seconds % 60}秒`;
+    const durationLabel = duration && `用时 ${duration}`;
 
     return (
         <>
-            {messages
-                .filter((message) => message.role === 'user')
-                .map((message) => (
-                    <ChatMessageRow key={message.id} message={message} />
-                ))}
-            {run?.status === 'running' && <ChatRunLoading activity={activity} />}
-            <div data-slot={complete && history.length > 0 ? 'chat-run-history' : undefined} className="w-full">
-                {complete && history.length > 0 && (
+            <div data-slot={settled && hasHistory ? 'chat-run-history' : undefined} className="w-full">
+                {settled && hasHistory && (
                     <button
                         id={triggerId}
                         type="button"
                         aria-expanded={expanded}
-                        aria-controls={contentId}
+                        aria-controls={historyIds.join(' ')}
                         onClick={() => {
                             if (!expanded) setReviewing(true);
-                            setOpen(!expanded);
+                            setOpenRunId(expanded ? undefined : run.id);
                         }}
                         className="flex min-h-6 w-full items-center gap-1 rounded-md text-sm leading-6 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                        <span>用时 {duration}</span>
+                        <span>{durationLabel ?? '执行记录'}</span>
                         <ChevronRight aria-hidden="true" className={`size-3.5 ${expanded ? 'rotate-90' : ''}`} />
                     </button>
                 )}
-                <AgentDisclosure
-                    id={contentId}
-                    role="region"
-                    aria-labelledby={complete && history.length > 0 ? triggerId : undefined}
-                    open={expanded}
-                    animateHeight>
-                    <MessageGroup spacing="compact" className="gap-1 py-1">
-                        <ChatAssistantMessages
-                            key={reviewing ? 'review' : 'live'}
-                            messages={history}
-                            toolGroups={groupConsecutiveTools(assistants)}
-                        />
-                    </MessageGroup>
-                </AgentDisclosure>
+                {settled && !hasHistory && durationLabel && <p className="text-sm leading-6 text-muted-foreground">{durationLabel}</p>}
+                {sections.map(({ after, history }, index) => {
+                    const sectionId = `${contentId}-${index}`;
+                    const answers = settled ? (history.find(({ id }) => id === run.id)?.full ?? [])
+                        .filter(isFinalTurn)
+                        .map((message) => ({ ...message, blocks: message.blocks.filter((block) => block.type === 'text' || block.type === 'image') }))
+                        .filter((message) => message.blocks.length) : [];
+                    return (
+                        <Fragment key={after ? `compaction:${after.id}` : 'start'}>
+                            {after && <ChatCompactionMarker event={after.event} activeRunId={activeRunId} />}
+                            {historyIds.includes(sectionId) && (
+                                <AgentDisclosure id={sectionId} role="region" aria-labelledby={settled ? triggerId : undefined} open={expanded} animateHeight>
+                                    <MessageGroup spacing="compact" className="gap-1 py-1">
+                                        {history.map(({ id, full, visible, pause }) => (
+                                            <Fragment key={id}>
+                                                <ChatAssistantMessages key={reviewing ? 'review' : 'live'} messages={visible} toolGroups={groupConsecutiveTools(full)} />
+                                                {pause && <ChatStatusMarker label={pause} kind="pause" tone="neutral" />}
+                                            </Fragment>
+                                        ))}
+                                    </MessageGroup>
+                                </AgentDisclosure>
+                            )}
+                            {answers.length > 0 && (
+                                <div data-slot="chat-final-answer" className="w-full space-y-4">
+                                    {answers.map((message) => <ChatMessageRow key={message.id} message={message} actionBlock={actionBlock} />)}
+                                </div>
+                            )}
+                        </Fragment>
+                    );
+                })}
             </div>
-            {complete && history.length === 0 && <p className="text-sm leading-6 text-muted-foreground">用时 {duration}</p>}
-            {answers.length > 0 && (
-                <div data-slot="chat-final-answer" className="w-full space-y-4">
-                    {answers.map((message) => (
-                        <ChatMessageRow key={message.id} message={message} actionBlock={actionBlock} />
-                    ))}
-                </div>
-            )}
+            {currentPause && <ChatStatusMarker label={currentPause} kind="pause" tone="neutral" announce />}
         </>
     );
 }
 
+const compactionLabels = {
+    succeeded: '已压缩上下文',
+    failed: '上下文压缩失败',
+    cancelled: '上下文压缩已取消',
+    unknown: '上下文压缩结果未知',
+};
+
+function ChatStatusMarker({ label, tone, kind = 'compaction', announce = false, activity }: {
+    label: string;
+    tone: AnimatedBadgeStatus;
+    kind?: 'compaction' | 'pause';
+    announce?: boolean;
+    activity?: ChatActivity;
+}) {
+    const Icon = kind === 'pause' ? Pause : Minimize2;
+    const icon = tone === 'loading'
+        ? <LoaderCircle className="size-3 motion-safe:animate-spin" />
+        : tone === 'neutral' ? <Icon className="size-3" /> : undefined;
+    return (
+        <div data-slot={kind === 'pause' ? 'chat-run-pause' : 'chat-compaction'} className="flex w-full min-w-0 items-center gap-2 py-1">
+            <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+            <AnimatedBadge
+                role={announce && !activity ? 'status' : undefined}
+                size="sm"
+                status={tone}
+                contentKey={label}
+                pulse={false}
+                icon={icon}
+                className="text-xs">
+                {activity ? (
+                    <span data-slot="chat-compaction-progress">
+                        <ChatActivityText activity={activity} className="text-xs text-inherit [&>span>span.invisible]:hidden" />
+                    </span>
+                ) : label}
+            </AnimatedBadge>
+            <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+        </div>
+    );
+}
+
+function isCompactionFallback(event: ChatCompaction): boolean {
+    return event.type === 'context.compaction.ended' && event.payload.trigger === 'automatic' &&
+        (event.payload.status === 'failed' || event.payload.status === 'skipped') &&
+        !!event.payload.error?.message.includes('trying the next preferred compaction method');
+}
+
+type ChatCompactionRecord = { id: string; seq: number; event: ChatCompaction };
+
+function continuesCompaction(previous: ChatCompaction, next: ChatCompactionRecord): boolean {
+    if (previous.type !== 'context.compaction.ended' || previous.payload.trigger !== 'automatic' ||
+        next.event.payload.trigger !== 'automatic' || previous.sessionId !== next.event.sessionId ||
+        previous.runId !== next.event.runId || next.seq <= previous.seq) return false;
+    return isCompactionFallback(previous) || (previous.payload.status === 'skipped' && next.seq === previous.seq + 1);
+}
+
+function groupCompactionAttempts(attempts: ChatCompaction[]): ChatCompactionRecord[] {
+    const records: ChatCompactionRecord[] = [];
+    const ordered = attempts.map((event) => ({
+        id: event.payload.compactionId,
+        seq: event.type === 'context.compaction.ended' ? event.startedSeq ?? event.seq : event.seq,
+        event,
+    })).sort((left, right) => left.seq - right.seq);
+    for (const record of ordered) {
+        const previous = records.at(-1);
+        if (previous && continuesCompaction(previous.event, record)) {
+            previous.event = record.event;
+        } else {
+            records.push(record);
+        }
+    }
+    return records;
+}
+
+function isCompacting(event: ChatCompaction, activeRunId?: string): boolean {
+    if (event.type === 'context.compaction.started') return !event.missingEnd;
+    return activeRunId !== undefined && event.runId === activeRunId && isCompactionFallback(event);
+}
+
+function ChatCompactionMarker({ event, activeRunId }: { event: ChatCompaction; activeRunId?: string }) {
+    const pending = isCompacting(event, activeRunId);
+    const outcome = !pending && event.type === 'context.compaction.ended' ? event.payload.status : undefined;
+    const status = outcome === 'skipped' ? 'failed' : outcome;
+    const label = status
+        ? compactionLabels[status]
+        : pending ? activityLabel({ phase: 'compacting' }) : '上下文压缩未记录结果';
+    return (
+        <ChatStatusMarker
+            label={label}
+            tone={pending ? 'loading' : status === 'failed' ? 'warning' : 'neutral'}
+            activity={pending ? { phase: 'compacting' } : undefined}
+            announce
+        />
+    );
+}
+
+function groupChatExchanges({ runs, messages }: ChatState): ChatExchange[] {
+    const messagesByRun = new Map<string, ChatMessage[]>();
+    for (const message of messages) {
+        if (message.role === 'system') continue;
+        const existing = messagesByRun.get(message.runId);
+        if (existing) existing.push(message);
+        else messagesByRun.set(message.runId, [message]);
+    }
+
+    const exchanges: ChatExchange[] = [];
+    for (const run of runs) {
+        const record = { run, messages: messagesByRun.get(run.id) ?? [] };
+        const exchange = exchanges.at(-1);
+        const previous = exchange?.at(-1);
+        if (exchange && previous && run.resumed && !hasAssistantText(previous.messages) &&
+            !record.messages.some(({ role }) => role === 'user')) exchange.push(record);
+        else exchanges.push([record]);
+    }
+    return exchanges;
+}
+
 /** Displays the current state on every update, including unfinished content blocks. */
 export function ChatWindow({ state }: { state: ChatState }) {
-    const exchanges: { messages: ChatMessage[]; run?: ChatRun }[] = [];
-    const runsByNewest = [...state.runs].reverse();
-    for (const [index, message] of state.messages.entries()) {
-        const run = runsByNewest.find((run) => run.startMessage <= index);
-        if (message.role === 'user' || exchanges.length === 0 || run !== exchanges.at(-1)?.run) exchanges.push({ messages: [], run });
-        exchanges[exchanges.length - 1].messages.push(message);
+    const exchanges = groupChatExchanges(state);
+    const compactionsByRun = new Map<string, ChatCompaction[]>(state.runs.map(({ id }) => [id, []]));
+    const standaloneCompactions: ChatCompaction[] = [];
+    for (const event of Object.values(state.compactions)) {
+        const records = event.runId ? compactionsByRun.get(event.runId) : undefined;
+        (records ?? standaloneCompactions).push(event);
     }
-    const pendingRun = state.runs.at(-1);
-    if (pendingRun?.status === 'running' && !exchanges.some((exchange) => exchange.run === pendingRun)) {
-        exchanges.push({ messages: [], run: pendingRun });
-    }
+    const compactionRecords = new Map([...compactionsByRun].map(([runId, attempts]) => [runId, groupCompactionAttempts(attempts)]));
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <MessageScroller
                 busy={state.status === 'running'}
                 navigation="rail"
                 railSide="left"
-                navigationSelector='[data-slot="chat-exchange"]'
+                navigationSelector='[data-slot="chat-exchange"][data-navigation-label]'
                 navigationAlign="start"
                 className="min-h-0 flex-1 overflow-hidden"
                 contentClassName="mx-auto w-full max-w-3xl p-4">
                 <MessageGroup spacing="default">
-                    {exchanges.map(({ messages, run }) => (
-                        <div
-                            key={run ? `run:${run.startMessage}:${run.startedAt}` : messages[0].id}
-                            data-slot="chat-exchange"
-                            data-navigation-label={messages[0]?.role === 'user' ? userNavigationLabel(messages[0]) : 'Agent'}
-                            data-navigation-description={
-                                [...messages]
-                                    .reverse()
-                                    .filter((message) => message.role === 'assistant')
-                                    .map(textOf)
-                                    .find(Boolean) ?? ''
-                            }>
-                            <MessageGroup spacing="compact" className="gap-1">
-                                <ChatRunContent messages={messages} run={run} activity={state.activity} />
-                            </MessageGroup>
-                        </div>
-                    ))}
+                    {exchanges.map((exchange) => {
+                        const first = exchange[0];
+                        const { run } = exchange[exchange.length - 1];
+                        const assistants = exchange.flatMap(({ messages }) => messages.filter((message) => message.role === 'assistant'));
+                        const description = assistants.map(textOf).findLast((text) => text.trim()) ?? '';
+                        const durationMs = run.endedAt === undefined ? undefined : exchange.reduce(
+                            (total, { run: member }) => total + Math.max(0, (member.endedAt ?? member.startedAt) - member.startedAt), 0,
+                        );
+                        const running = run.status === 'running';
+                        const activeRunId = running ? run.id : undefined;
+                        const compacting = running && compactionRecords.get(run.id)?.some(({ event }) => isCompacting(event, activeRunId));
+                        return (
+                            <div
+                                key={first.run.id}
+                                data-slot="chat-exchange"
+                                data-navigation-label={userNavigationLabel(first.messages)}
+                                data-navigation-description={description}>
+                                <MessageGroup spacing="compact" className="gap-1">
+                                    {first.messages.filter((message) => message.role === 'user').map((message) => (
+                                        <ChatMessageRow key={message.id} message={message} />
+                                    ))}
+                                    {running && !compacting && <ChatRunLoading activity={state.activity} />}
+                                    <ChatRunContent exchange={exchange} durationMs={durationMs} compactions={compactionRecords} activeRunId={activeRunId} />
+                                </MessageGroup>
+                            </div>
+                        );
+                    })}
                 </MessageGroup>
+                {groupCompactionAttempts(standaloneCompactions).map(({ id, event }) => <ChatCompactionMarker key={id} event={event} />)}
                 {state.error && (
                     <p role="alert" className="mt-3 text-sm text-destructive">
                         {state.error}
                     </p>
                 )}
-                {state.status === 'cancelled' && (
+                {state.status === 'cancelled' && state.runs.at(-1)?.status !== 'cancelled' && (
                     <p role="status" className="mt-3 text-sm text-muted-foreground">
                         已停止
                     </p>

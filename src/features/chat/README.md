@@ -1,47 +1,41 @@
 # 聊天事件与实时渲染
 
 `ChatWindow` 只接收 `ChatState`。`ChatSession.receive(event)` 同步归并每一条协议事件，React 按帧观察最新状态；不等待整个消息、turn
-或 agent 结束。顺序由消息与 `contentIndex` 决定，不预设思考、工具、正文的排列。
+或 agent 结束。实时订阅直接使用 `@centlu/agent-core` 的 `AgentEventDelivery`，历史读取使用 `AgentEvent`。
 
-每个 turn 的正文和思考均由 `agent-core` 的 `AgentSessionService` 在调用 `stream.send` 前自动缓冲，持续发送小段 `delta`
-。renderer 通过 `ChatSession.receive` 同步归并后直接渲染，不再运行第二层打字队列。工具、消息结束、turn
-和整次完成事件排在前文之后，因此中间回答也能连续显示，尾部文字发完后才切换最终回答布局。
+`createManager` 整理正文和思考摘要的 `message.delta`，前端收到后直接归并渲染。工具事件和下一轮的 `turn.started` 可能早于上一轮的最后一段文字到达。`message.ended`、`turn.ended` 和 `run.ended` 等待已排队的正文片段发完。
 
 流式 Markdown 的新增正文在原位淡入，约 160 ms。历史正文、后台窗口和启用减少动态效果的窗口直接显示文字。
 
-core
-根据最近四个包实际到达的文字量和时间间隔估计整体输入速度，并预留少量到包抖动余量，再平滑调整发送速度，避免单个小包把速度拉低；不会根据剩余文字量减速，不预测生成何时结束，文字由独立时钟持续分小段发送，尾部发完后立即发送结束事件，不需要下一条消息来触发，也不会在
-end 时整块倒出尾部。缓冲窗口最多约 3.6 秒，用于覆盖网关每隔 1.5–2.5 秒集中推送一包的情况。若来源停顿超过可用缓冲时间，仍需等待真实新文字。模型生成和工具执行不等待显示时钟；
-`receive()` 在有序事件发完后返回，停止／错误立即释放已接收的文字。
+文字以 `runId`、`messageId` 和 `partIndex` 归并，工具通过 `toolCallId` 关联。历史中的 `message.ended.payload.content` 替换同一条消息的临时内容。
 
-文字更新只发送当前 `delta`，renderer 按接收顺序在当前消息的对应 `contentIndex` 内归并。桌面 Worker 在发送 `message_end`
-前把消息快照追加到本地历史，事件里的 `message` 只包含标识和结束状态。当前界面用已收到的增量完成该消息。历史加载、后台页面和减少动态效果设置直接展示文本。
+桌面聊天的 beUI `ContextMeter` 展示最新的上下文用量，分母取 `options.setting.contextWindow`。助手消息结束和压缩成功都可以通过 `payload.usage` 更新用量，优先使用 `contextTokens`，旧数据使用 `totalTokens`。
+
+`agent-core` 1.1.11 的 Bun 补丁保留实时 `message.delta` 和仅含元数据的实时 `message.ended`。完整消息仍从历史读取。
 
 运行 `bun run test:chat:electron` 可在 Electron 内验证实际聊天组件：core 缓冲后由 renderer
-直接展示、三轮正文连续增长、中间思考展开后连续输出、后续工具等待前文发完、完成等待尾部，以及历史、后台页面和减少动态效果设置。该检查使用实际
+直接展示、三轮正文连续增长、工具和文字交错到达、完成等待尾部，以及后台页面和减少动态效果设置。该检查使用实际
 `ChatSession` 按帧订阅与构建后的样式，同时覆盖每 240ms 的小包和真实 worker 的秒级突发到包。
 
 人工诊断可用 `node --experimental-strip-types tests/chat-stream/capture.ts '讲一下 worker 机制'` 调用当前构建的生产
 worker 与已配置模型，将完整事件和时间保存到 `.pi/chat-stream-live/events.json`。构建测试窗口后，运行
 `CHAT_STREAM_RECORDING=.pi/chat-stream-live/events.json node_modules/.bin/electron .pi/chat-stream-fixture/main.cjs`
-可按原时序在实际聊天组件里回放并记录文字变化间隔、帧间隔与完成状态。新录制文件用 `paced: true` 标记已经过 core
-缓冲的事件，回放时直接展示；旧原始录制在回放时经过一次 core 缓冲。此诊断会发起真实模型请求，常规测试无需联网。
+可按原时序在实际聊天组件里回放并记录文字变化间隔、帧间隔与完成状态。此诊断会发起真实模型请求，常规测试无需联网。
 
-- `thinking/text` 的 `start` 创建块，`delta` 逐次追加文本，`end` 只标记块完成，缺失或空 `delta` 保留已有文本。已隐藏的思考可能在
-  `thinking_start` 携带唯一的 `delta`，同样追加一次。事件需按顺序投递一次。
-- `toolcall` 按 `contentIndex` 创建工具块，参数增量来自 `delta`，完整参数来自 `toolCall.arguments`。
-- 工具通过 `toolCallId` 关联，执行输出快照替换旧输出；`toolResult` 更新同一个工具块。
-- 桌面 `message_end` 结束已拼接的消息，历史或其他来源提供完整快照时可用于校准。`turn_end` 保留已有消息并等待下一轮。
-- `agent_settled` 结束 agent 循环，Runtime 的终态事件结束前端请求。中断或错误时保留已接收内容并关闭未完成块。
+- `message.started` 创建占位，`message.delta` 根据 `kind` 追加正文或思考摘要。
+- `tool.call.ready` 关联消息和工具参数，`tool.execution.updated` 替换进度快照，`tool.execution.ended` 提供运行状态和结果。
+- `message.ended` 结束消息，`turn.ended` 结束一个模型轮次，`run.ended` 结束整次运行。中断或错误时保留已接收内容。
 - 切页只退订界面观察。当前请求继续接收事件，停止按钮按请求 ID 取消生成。
-- 每次 agent 的起止时间与完成状态保存在 `ChatState.runs`，重复的本地／来源 `agent_start` 和终态事件不会重置用时。
+- 每次运行的起止时间和状态按 `runId` 保存在 `ChatState.runs`。只有通过「继续执行」发起的 run 才会与上一轮无助手正文的 run 合并。用户新提问单独展示并计时。运行内的压缩标记按事件顺序独立展示。续跑标记随运行起始事件保存，旧记录缺少标记时各轮单独展示。合并后的「用时」累加起止时间齐全的运行时长，暂停间隔不计入。
+- 运行中的吸顶状态显示在合并后的思考和工具记录上方，并随本次运行的阶段更新。
+- 手动中断且尚无正文时，在执行记录下方显示「已暂停」分隔条。续跑的思考和工具调用接在分隔条后，运行完成时将分隔条一并折叠。已有正文的中断显示「已停止」。
 - 从请求发起、尚未收到第一条消息起，就显示动态执行文案，运行中不显示计时数字，也不启动运行时长的界面计时器。转圈指示只显示在左侧会话列表。
   状态位于本次用户提问下方的正常消息流中，使用 `sticky top-0`
   ，仅当该行滚到可视区顶部时吸顶，向回滚时恢复原位。状态由实际事件切换为准备中、思考中、准备调用工具、搜索中、读取文件中、编辑文件中、运行命令中、准备回答、正在回答、正在收尾或正在重试；不预设顺序。跨
-  turn 和 delta 不改变执行起点，重新进入页面恢复实际执行阶段。整次完成后移除吸顶状态，“用时”显示本次用户提问的起止时间差并随对话滚动，纯正文回答也显示该用时。时长支持秒、分秒、小时分秒，例如
+  turn 和 delta 不改变执行起点，重新进入页面恢复实际执行阶段。整次完成后移除吸顶状态，“用时”显示实际执行时长并随对话滚动，纯正文回答也显示该用时。时长支持秒、分秒、小时分秒，例如
   `59秒`、`2分 3秒`、`1小时 2分 3秒`。
-- 生成中按协议顺序实时展示；整次成功结束后，除最后一个 turn 的正文外，所有思考、工具和中间回答默认折叠为“用时 2m3s >
-  ”。展开后显示原始顺序的执行记录，其中工具组、每次工具执行详情和思考仍各自默认收起，可逐层展开；最终回答只显示一次。失败／中断保持部分内容可见。左侧导航仍按整次问答定位。
+- 生成中按协议顺序实时展示；整次成功结束或手动中断后，除最后一个 turn 的正文外，所有思考、工具和中间回答默认折叠为“用时 2m3s >
+  ”。最后一个 turn 没有正文时，仅显示用时摘要。展开后显示原始顺序的执行记录，其中工具组、每次工具执行详情和思考仍各自默认收起，可逐层展开；最终回答只显示一次。失败时保留部分内容的展开状态。左侧导航仍按整次问答定位。
 - 完成后的“用时”按钮随执行记录正常滚动，不吸顶；执行中的动态状态仍在滚到顶部时吸顶。工具命令标题使用静态文字，避免滚动切换动画的模糊影响可读性。
 - 执行状态文案使用 beUI `ReasoningText`，每次随机选取 cascade 逐字、swap 整句或 scramble 解码效果，支持中文。每个阶段提供至少六句长短不同的相关短语，约
   2.6 秒随机轮换，文案和动画均避免连续重复；事件改变时立即选取对应类型的文案，普通 delta
@@ -57,39 +51,21 @@ worker 与已配置模型，将完整事件和时间保存到 `.pi/chat-stream-l
 
 ## 历史结果与后续流
 
-历史后端无需使用固定 DTO。`useChat(session).loadHistory(data, adapt)` 接收任意来源的数据，通过来源适配函数转换为内部
-`ChatHistoryRun[]`：每项为一次用户提问，包含 `user`、按序 `turns[].messages`、`startedAt`、`endedAt`、`status`。消息复用
-`ChatWireMessage` 完整快照，思考、正文、工具调用保持原始 content 顺序，工具结果用 `toolCallId` 关联。也可直接传内部格式给
-`loadHistory(history)`，或用 `createHistoryState(history)` 生成只读展示状态。
-
-```tsx
-const chat = useChat(sessionId);
-
-// 请求历史完成后只初始化空会话一次。adaptHistory 由实际接口字段决定。
-getChatSession(sessionId).loadHistory(await fetchHistory(sessionId), adaptHistory);
-
-// 实时事件追加到同一个会话，历史问答和 turn 不变。
-await chat.run(createDesktopChatSource(prompt, sessionId));
-return <ChatWindow state={chat.state} />;
-```
-
-已有本会话历史或正在运行时再次调用会抛错，避免异步历史响应覆盖新流。重新进入页面时复用 `getChatSession`
-的会话，不要重复加载。如果存的是原始事件，可用 `ChatSession.receive` 或 `reduceChatEvent`
-按原始接收时间同步重放；应在展示前重放完成。只有最终正文的历史无法还原已丢弃的思考、工具输出、turn
-边界或准确用时，来源需保留这些信息或提供明确的映射。
+`loadHistory(history)` 接收 Agent 提供的 `AgentEvent[]` 并初始化空会话。也可以用 `createHistoryState(history)` 生成展示状态。历史保存完整消息、工具事件和运行边界，不保存文本增量。
 
 历史完成记录与实时结束记录复用同一展示：每次用户提问一个左侧导航项，最后 turn
-正文常显，思考、工具与中间回答放在可展开的执行记录中；加载历史不会先展开再自动收起。错误／取消记录保留部分内容。新流在下方创建新的问答和导航项。
+正文常显，思考、工具与中间回答放在可展开的执行记录中；加载历史不会先展开再自动收起。中断记录采用同样的折叠规则。输入新问题会创建导航项，继续执行时只有新输入才会增加导航项。
 
 ## Electron ChatRuntime
 
 `desktop.chatRuntime.send(sessionId, prompt)` 通过 MessagePort 和私有父子进程 IPC 把输入送到专用常驻 Worker。Electron
-在首次连接聊天池时启动 Bun 子进程，由该进程管理 Worker。Worker 按 `sessionId` 复用 `AgentSessionService`。同一会话的输入在
-`agent-core` 内排队，不同会话可以并发等待模型。发送返回请求 ID，表示输入已接纳。
-`events.chatRuntime.event` 携带 `sessionId` 和 `requestId`，分别推送流式内容和请求终态。
+在首次连接聊天池时启动 Bun 子进程，由该进程管理 Worker。Worker 通过 `createManager(store, life)` 接入 Agent，并使用 Core 的内存 store 管理待处理消息和会话生命周期。每次提交前调用 `manager.bindListener(sessionId, listener)`，Core 在重复绑定时保留原监听器。前端在提交或生成期间拦截重复操作。`desktop.chatRuntime.abort(sessionId)` 直接向 Core 提交该会话的 `user-interrupt`。`events.chatRuntime.event` 通过 `sessionId` 转发 Agent 的 `AgentEventDelivery`。
+
+最近一轮失败或中断、没有助手正文且草稿为空时，输入框主按钮切换为「继续执行」。`desktop.chatRuntime.resume(sessionId)` 提交 Agent 原生的
+`user-resume`。恢复请求可以从快照重新连接，也可以用停止按钮中断。若上一轮已有正文，输入框直接提供发送操作。
 
 提交首条输入时，客户端先用本地生成的 ID 和前 30 个字符显示侧栏入口，并立即进入会话子路由。首条消息要等会话保存成功、附件准备就绪且聊天连接可用后才发送；保存失败时移除临时入口。保存成功后，
-`session` Worker 另开内存 Agent 会话生成标题，不占用聊天请求队列，也不写聊天历史。生成成功时更新 SQLite
+`session` Worker 独立请求模型生成标题。生成成功时更新 SQLite
 并刷新页头和侧栏；生成失败时保留初始标题。
 
 选择侧栏会话右侧操作菜单的“删除对话”后，直接删除 SQLite 会话记录，保留本地历史文件。正在保存或生成的会话暂不可删除。删除当前会话后返回新对话页。
@@ -98,28 +74,14 @@ return <ChatWindow state={chat.state} />;
 `userData/json/chat-attachments` 写入 TXT。聊天请求和历史仅保存返回的绝对路径，由 Agent 的 `read`
 工具按需读取。短输入原样发送；写入失败时不发消息，草稿保留以便重试。
 
-新会话按创建时的本地日期分配 `userData/json/sessions/YYYY/MM/DD/<会话哈希>.jsonl`，路径写入 SQLite 的 `sessions.storage`。
-Worker 首次发送时创建文件，后续请求按 SQLite 中的原路径追加提问、turn 边界、完整消息快照和终态，不按发送日期换文件。旧日志留在原位。
-`desktop.chatRuntime.history(sessionId)` 读取会话日志及旧版按请求保存的历史。桌面聊天页面打开时先订阅该会话的事件，再用
-`desktop.chatRuntime.snapshot(sessionId)`
-读取历史和正在执行的请求。快照附带事件序号，页面只追加该序号之后的事件。离开页面时释放订阅，重新进入或连接恢复时重新读取。进程意外退出后，已保存的消息仍可读取，缺少终态的请求按中断记录展示。
+聊天 Worker 创建一个 Core 文件 store，按会话 ID 读写 `sessions/rollout-<会话ID>.jsonl`。窗口关闭后，后台监听器继续接收事件并缓存当前轮，包括流式增量。重新打开时，页面先订阅事件，再用 `desktop.chatRuntime.snapshot(sessionId)` 读取历史和当前轮缓存。页面通过事件 `id` 去重，并用持久化 `message.ended` 的完整内容校准同一条消息。进程意外退出后，缺少终态的历史运行按中断展示。
+
+侧栏的生成状态使用 `manager.getActiveSessions()` 提供的存活会话列表，并通过当前轮缓存筛出仍在生成的会话。生成完成后，Core 可以保留会话供下一轮复用。
 
 `bun run dev:electron` 使用启动脚本的 Bun 可执行文件。桌面发行包随平台打包 Bun 和 `agent-core` 的生产依赖。
 聊天 Worker 意外退出时，Bun 池回收并替换线程。Bun 池进程退出时，聊天连接会按现有策略重连。
 
-`AgentSessionService.close(30 * 60_000)` 在运行和队列清空后开始计时，期间的新输入重置计时。关闭完成后 Runtime
-回收实例。Worker 通过 `onMessageEnd` 追加完整消息，事件只传结束状态和消息标识等元数据。`AgentContextStore` 将模型上下文检查点放在日志旁边，原子替换文件。
-压缩成功并写入检查点后，才把该次请求 ID 写入 SQLite 的 `sessions.requestid`。未压缩时该字段为 `NULL`，普通请求只更新当前检查点。
-恢复时按 `storage` 和 `requestid` 直接读取检查点，无需回放页面历史；`agent-core` 使用最近的压缩结果、该结果保留的尾部及后续消息。
-旧会话仍可读取 `chat-context` 检查点；没有检查点时才从页面日志导入对话。压缩前的消息仍保留在页面日志里。
-
-```tsx
-const chat = useChat(session);
-await chat.run(createDesktopChatSource(prompt, session));
-return <ChatWindow state={chat.state}/>;
-```
-
-`ChatView` 默认使用上述来源，需要 Electron 环境。适配器先订阅事件，再发送请求，成功、失败和停止后释放订阅。
+Agent SDK 在运行时把上下文保存在内存中。Worker 重启后，Core 在重新创建会话时通过 `HistoryStore.load_history_from_store` 读取事件日志，恢复模型上下文。`ChatView` 在 Electron 中默认使用上述接入。
 
 ## Electron task
 

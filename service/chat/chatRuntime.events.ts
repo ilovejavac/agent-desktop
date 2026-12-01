@@ -1,12 +1,18 @@
-import type { ChatEvent, ChatHistoryRun, ChatState } from '../../src/features/chat/model/types.ts';
+import type { AgentEvent, AgentEventDelivery } from '@centlu/agent-core';
 
-type Request = { sessionId: string; requestId: string; sequence: number };
-export type ChatRuntimeOutcome = { status: 'complete' | 'cancelled' } | { status: 'error'; error: string };
+export type ChatRuntimeHistoryEvent = AgentEvent & { resumed?: boolean };
+export type ChatRuntimeEvent = AgentEventDelivery & { resumed?: boolean };
+
+export interface ChatRuntimeRun {
+    runId: string;
+    events: ChatRuntimeEvent[];
+}
 
 export interface ChatRuntimeSnapshot {
-    sequence: number;
-    history: ChatHistoryRun[];
-    requests: { requestId: string; state: ChatState }[];
+    history: ChatRuntimeHistoryEvent[];
+    hasResumeContext: boolean;
+    contextWindow: number;
+    run?: ChatRuntimeRun;
 }
 
 export interface ChatRuntimeActivity {
@@ -15,6 +21,6 @@ export interface ChatRuntimeActivity {
 }
 
 export type Events = {
-    event: Request & ({ event: ChatEvent } | ChatRuntimeOutcome);
+    event: ChatRuntimeEvent;
     activity: ChatRuntimeActivity;
 };

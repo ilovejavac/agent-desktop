@@ -28,9 +28,9 @@ test('tool activity distinguishes tests, builds, memory, database, network and a
     }
 });
 
-test('every execution phase offers varied short and long phrases', () => {
+test('execution phases offer varied short and long phrases except during compaction', () => {
     const activities: ChatActivity[] = [
-        ...(['preparing', 'thinking', 'tool-pending', 'preparing-answer', 'answering', 'finishing', 'retrying'] as const).map((phase) => ({
+        ...(['preparing', 'thinking', 'tool-pending', 'preparing-answer', 'answering', 'finishing'] as const).map((phase) => ({
             phase,
         })),
         ...[
@@ -59,4 +59,10 @@ test('every execution phase offers varied short and long phrases', () => {
             Math.max(...phrases.map((phrase) => phrase.length)) - Math.min(...phrases.map((phrase) => phrase.length)),
         ).toBeGreaterThanOrEqual(4);
     }
+});
+
+test('compaction phrases vary without changing length', () => {
+    const phrases = activityPhrases({ phase: 'compacting' });
+    expect(new Set(phrases).size).toBeGreaterThanOrEqual(5);
+    expect(new Set(phrases.map((phrase) => phrase.length))).toEqual(new Set([8]));
 });

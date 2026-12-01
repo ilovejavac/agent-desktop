@@ -4,10 +4,11 @@ import { flushSync } from 'react-dom';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { ChatWindow } from '../../src/features/chat/ui/chat-window.tsx';
-import { BufferedAgentEventStream } from '@wali/agent-core/text-stream';
-import type { ChatEvent as CoreChatEvent } from '@wali/agent-core';
-import { ChatSession } from '../../src/features/chat/model/session.ts';
-import type { ChatEvent, ChatState } from '../../src/features/chat/model/types.ts';
+import type { AgentEventDelivery } from '@centlu/agent-core';
+import { createAgentEventSmoother } from '../../node_modules/@centlu/agent-core/src/buffer.ts';
+import { ChatSession as EventSession } from '../../src/features/chat/model/session.ts';
+import { RenderFixtureSession as ChatSession, renderFixture } from '../chat-fixture.ts';
+import type { ChatState } from '../../src/features/chat/model/types.ts';
 import { ChatMarkdown } from '../../src/features/chat/ui/chat-markdown.tsx';
 
 function assert(value: unknown, label: string): asserts value {
@@ -22,17 +23,13 @@ async function until(check: () => boolean) {
     }
 }
 
-/** Simulate raw SDK input; production AgentSessionService installs this automatically. */
 function sourceSession() {
-    const chat = new ChatSession(() => 0);
-    const buffer = new BufferedAgentEventStream({ send: async (_type, event) => chat.receive(event) });
+    const chat = new EventSession(() => 0);
+    const buffer = createAgentEventSmoother(chat.receive);
     return {
         getSnapshot: chat.getSnapshot,
         subscribe: chat.subscribe,
-        receive(event: CoreChatEvent) {
-            void buffer.send(event.type, event).catch((cause) => console.error(cause));
-        },
-        flush: () => buffer.flush(),
+        receive: renderFixture(buffer.push, () => 0),
     };
 }
 
@@ -128,6 +125,7 @@ export async function run() {
     reopened.unmount();
     checks.push('Reopening history immediately displayed the full answer');
     checks.push(await runTextFade());
+    checks.push(runBurstReveal());
     checks.push(await runMultipleTurns());
     checks.push(await runIntermittentDeltas());
     checks.push(await runWorkerBursts());
@@ -175,6 +173,51 @@ async function runTextFade() {
         root.unmount();
     }
     return 'Streaming characters fade in one after another without replaying earlier text';
+}
+
+function runBurstReveal() {
+    const root = createRoot(document.getElementById('root')!);
+    const show = (text: string, streaming = true) => {
+        flushSync(() => root.render(<div style={{ width: 180 }}><ChatMarkdown text={text} streaming={streaming} /></div>));
+    };
+    const prefix = '第一行：';
+    const opening = '这一段是刚刚整块收到的正文，应该从开头开始出现。'.repeat(2);
+    const emphasis = '加粗内容也要一起渐显';
+    const next = '换行之后继续显示新的正文，直到这一段的末尾。'.repeat(2);
+    const code = 'lastPart';
+    try {
+        show(prefix);
+        const paragraph = document.querySelector('p')!;
+        const prior = paragraph.firstElementChild!;
+        const priorFades = prior.getAnimations({ subtree: true });
+        priorFades.forEach((fade) => fade.finish());
+
+        const text = `${prefix}${opening}**${emphasis}**\n${next}\`${code}\``;
+        show(text);
+        const groups = [...paragraph.querySelectorAll('[data-stream-burst] > span')];
+        const animations = groups.flatMap((group) => group.getAnimations());
+        assert(groups.map((group) => group.textContent).join('') === opening + emphasis + next + code, 'The burst skipped part of the appended text');
+        assert(groups[0].getBoundingClientRect().top < groups.at(-1)!.getBoundingClientRect().top, 'The burst did not wrap onto multiple lines');
+        assert(paragraph.firstElementChild === prior && !prior.getAnimations({ subtree: true }).length, 'The burst replayed earlier text');
+        assert(animations.length === groups.length, 'Some burst groups did not animate');
+        const timings = animations.map((animation) => animation.effect!.getComputedTiming());
+        assert(timings[0].delay === 0 && timings.at(-1)!.endTime === 30, 'The burst did not share a single 30ms timeline');
+        assert(timings.every(({ delay }, index) => !index || delay > timings[index - 1].delay), 'The burst did not reveal in text order');
+        assert(paragraph.textContent === prefix + opening + emphasis + next + code, 'The burst delayed inserting received text');
+        for (const animation of animations) {
+            animation.pause();
+            animation.currentTime = 15;
+        }
+        assert(getComputedStyle(groups[0]).opacity === '1' && getComputedStyle(groups.at(-1)!).opacity === '0', 'The burst did not visibly progress across lines');
+
+        show(text + '。');
+        assert(groups.at(-1)!.getAnimations()[0] === animations.at(-1), 'Appending text restarted the burst');
+        show(text + '。', false);
+        assert(!paragraph.getAnimations({ subtree: true }).length, 'The completed burst still animates');
+    } finally {
+        root.unmount();
+    }
+    return 'A multiline Markdown burst revealed all new text in order on one 30ms timeline';
 }
 
 async function runWorkerBursts() {
@@ -316,7 +359,6 @@ async function runMultipleTurns() {
             const shown = [...(article?.querySelectorAll('p') ?? [])].map((node) => node.textContent ?? '').join('');
             if (shown.length > 0 && shown.length < answer.length) samples[index].add(shown);
             if (shown !== answer) {
-                assert(!article?.textContent?.includes(`step-${index}.ts`), `Turn ${index + 1} showed a later tool before typing finished`);
                 assert(
                     !document.querySelector(`article[data-turn="${index + 2}"] p`),
                     `Turn ${index + 2} pushed turn ${index + 1} out before it finished`,
@@ -337,7 +379,7 @@ async function runMultipleTurns() {
     assert(thoughtSamples.size > 3, 'Expanded intermediate thinking did not stream');
     assert(document.querySelector('[data-slot="chat-final-answer"]')!.textContent!.includes(answers[2]), 'Final answer lost content');
     root.unmount();
-    return `Every turn typed progressively (${samples.map((seen) => seen.size).join('/')} samples); tools waited their turn and expanded thinking streamed`;
+    return `Every turn typed progressively (${samples.map((seen) => seen.size).join('/')} samples) and expanded thinking streamed`;
 }
 
 export async function runThinkingDisclosure() {
@@ -362,7 +404,7 @@ export async function runThinkingDisclosure() {
     const lastLine = [...range.getClientRects()].at(-1)!;
     const bounds = viewport.getBoundingClientRect();
     assert(lastLine.top >= bounds.top - 1 && lastLine.bottom <= bounds.bottom + 1, 'Latest thinking line was clipped');
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0 } });
+    chat.receive({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '第一行\n第二行\n最新思考' }] } });
     show();
     assert(region.getAttribute('aria-hidden') === 'true', 'Thinking did not collapse when its block ended');
     await until(() => region.getBoundingClientRect().height < 1);
@@ -372,7 +414,7 @@ export async function runThinkingDisclosure() {
     await until(() => region.getBoundingClientRect().height > 40);
     assert(text.textContent === '第一行\n第二行\n最新思考', 'Reopened thinking lost content');
     root.unmount();
-    return 'Live thinking showed the latest line in one line of height, collapsed on thinking_end, and reopened for review';
+    return 'Live thinking showed the latest line in one line of height, collapsed on message.ended, and reopened for review';
 }
 
 export async function runImmediate(mode: 'hidden' | 'reduced') {
@@ -394,20 +436,20 @@ export async function runImmediate(mode: 'hidden' | 'reduced') {
     show();
     await wait(30);
     assert(document.querySelector('output')!.textContent === text, `${mode} environment kept a playback backlog`);
-    flushSync(() => root.render(<ChatMarkdown text={text} streaming />));
+    flushSync(() => root.render(<ChatMarkdown text="正文：" streaming />));
+    flushSync(() => root.render(<ChatMarkdown text={'正文：' + text} streaming />));
     const paragraph = document.querySelector('p')!;
-    assert(paragraph.textContent === text, `${mode} environment kept a Markdown playback backlog`);
+    assert(paragraph.textContent === '正文：' + text, `${mode} environment kept a Markdown playback backlog`);
     assert(paragraph.getAnimations({ subtree: true }).length === 0, `${mode} environment animated streamed Markdown`);
     root.unmount();
     return `${mode} environment displayed received text immediately without a second buffer`;
 }
 
 /** Manual replay of a real worker recording, preserving its packet timing and Markdown. */
-export async function replayRecording(recording: { at: number; event: ChatEvent }[], paced = false) {
+export async function replayRecording(recording: { at: number; event: AgentEventDelivery }[]) {
     await i18next.use(initReactI18next).init({ lng: 'zh', resources: {} });
     const root = createRoot(document.getElementById('root')!);
-    const direct = new ChatSession(() => 0);
-    const chat = paced ? { ...direct, receive: direct.receive, subscribe: direct.subscribe, getSnapshot: direct.getSnapshot, flush: async () => {} } : sourceSession();
+    const chat = new EventSession(() => 0);
     function LiveChat() {
         return <ChatWindow state={useSyncExternalStore(chat.subscribe, chat.getSnapshot)} />;
     }
@@ -440,10 +482,8 @@ export async function replayRecording(recording: { at: number; event: ChatEvent 
     for (const entry of recording) {
         const delay = entry.at - (performance.now() - start);
         if (delay > 0) await wait(delay);
-        if (paced) direct.receive(entry.event);
-        else chat.receive(entry.event as CoreChatEvent);
+        chat.receive(entry.event);
     }
-    await chat.flush();
     const deadline = performance.now() + 12000;
     while (!document.querySelector('[data-slot="chat-final-answer"]') && performance.now() < deadline) await wait(16);
     cancelAnimationFrame(frame);

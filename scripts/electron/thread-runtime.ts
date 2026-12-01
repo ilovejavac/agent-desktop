@@ -4,14 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { ROOT } from './paths.ts';
 
 export function stageThreadRuntime(runtime: string, buildDirectory: string): void {
-    const agentSource = path.join(ROOT, '../agent-core');
-    const agentPackage = path.join(runtime, 'node_modules/@wali/agent-core');
-    fs.mkdirSync(agentPackage, { recursive: true });
-    for (const file of ['package.json', 'bun.lock', 'dist']) {
-        fs.cpSync(path.join(agentSource, file), path.join(agentPackage, file), { recursive: true });
+    for (const file of ['package.json', 'bun.lock']) {
+        fs.copyFileSync(path.join(ROOT, file), path.join(runtime, file));
     }
+    fs.cpSync(path.join(ROOT, 'patches'), path.join(runtime, 'patches'), { recursive: true });
     execFileSync(process.execPath, ['install', '--production', '--frozen-lockfile', '--linker=hoisted'], {
-        cwd: agentPackage,
+        cwd: runtime,
         stdio: 'inherit',
     });
     for (const file of ['thread-pool.mjs', 'thread-worker.mjs']) {

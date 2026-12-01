@@ -2271,6 +2271,16 @@
                 }
             ]
         },
+        "context-meter": {
+            "upstreamSha256": "5ec1d4f751d4ab28",
+            "files": [
+                {
+                    "registryPath": "components/agents/context-meter.tsx",
+                    "repoPath": "src/shared/ui/agents/context-meter.tsx",
+                    "sha256": "12e6c468bb6d4342"
+                }
+            ]
+        },
         "context-menu": {
             "upstreamSha256": "94aefc689fd78199",
             "files": [

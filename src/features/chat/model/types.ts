@@ -1,23 +1,10 @@
-import type { ChatEvent, ChatWireMessage } from '@wali/agent-core';
-
-export type {
-    ChatAssistantMessageEventType,
-    ChatContent,
-    ChatContentType,
-    ChatEvent,
-    ChatEventType,
-    ChatMessageEnd,
-    ChatMessageRole,
-    ChatStopReason,
-    ChatToolCall,
-    ChatToolResult,
-    ChatWireMessage,
-} from '@wali/agent-core';
+import type { AgentEventDelivery, Outcome } from '@centlu/agent-core';
 
 export type ChatStatus = 'idle' | 'running' | 'complete' | 'error' | 'cancelled';
 export type ChatBlockStatus = 'streaming' | 'complete' | 'error' | 'cancelled';
 export type ChatActivity =
-    | { phase: 'preparing' | 'thinking' | 'tool-pending' | 'preparing-answer' | 'answering' | 'finishing' | 'retrying' }
+    | { phase: 'preparing' | 'thinking' | 'tool-pending' | 'preparing-answer' | 'answering' | 'finishing' | 'paused' | 'awaiting' | 'compacting' }
+    | { phase: 'retrying'; attempt: number; maxAttempts: number; delayMs: number; error: string }
     | { phase: 'tool'; toolName: string };
 
 export interface ChatTextBlock {
@@ -30,6 +17,7 @@ export interface ChatTextBlock {
 export interface ChatToolBlock {
     type: 'tool';
     index: number;
+    seq?: number;
     toolCallId: string;
     name: string;
     arguments?: unknown;
@@ -40,52 +28,61 @@ export interface ChatToolBlock {
     durationMs?: number;
 }
 
-export type ChatBlock = ChatTextBlock | ChatToolBlock;
+export interface ChatImageBlock {
+    type: 'image';
+    index: number;
+    data: string;
+    mimeType: string;
+}
+
+export type ChatBlock = ChatTextBlock | ChatToolBlock | ChatImageBlock;
+export type ChatUsage = NonNullable<Extract<AgentEventDelivery, { type: 'message.ended' }>['payload']['usage']>;
+
 export interface ChatMessage {
     id: string;
+    runId: string;
     wireId?: string;
-    role: 'user' | 'assistant';
+    seq?: number;
+    role: 'user' | 'assistant' | 'system';
     turn: number;
     blocks: ChatBlock[];
     status: ChatBlockStatus;
+    hasFullContent?: boolean;
+    usage?: ChatUsage;
     error?: string;
 }
+
+export type ChatCompaction =
+    | (Extract<AgentEventDelivery, { type: 'context.compaction.started' }> & { missingEnd?: true })
+    | (Extract<AgentEventDelivery, { type: 'context.compaction.ended' }> & { startedSeq?: number });
 
 export interface ChatState {
     messages: ChatMessage[];
     runs: ChatRun[];
     status: ChatStatus;
+    canResume?: boolean;
+    contextWindow?: number;
+    contextUsage?: { usage: ChatUsage; timestamp: number; seq: number };
     error?: string;
     turn: number;
-    nextMessage: number;
-    runStart: number;
+    unattachedTools: Record<string, ChatToolBlock>;
+    compactions: Record<string, ChatCompaction>;
     toolCompletionSequence?: number;
-    activeMessageId?: string;
     activity?: ChatActivity;
 }
 
-/** Receipt times cover the entire agent process, including tools and retries. */
+/** Run event timestamps cover the entire agent process, including tools and retries. */
 export interface ChatRun {
-    startMessage: number;
+    id: string;
     startedAt: number;
+    resumed?: boolean;
     endedAt?: number;
     status: Exclude<ChatStatus, 'idle'>;
-}
-
-/** One completed user request, containing all model turns in chronological order. */
-export interface ChatHistoryRun {
-    startedAt: number;
-    endedAt: number;
-    status: 'complete' | 'error' | 'cancelled';
-    user: ChatWireMessage & { role: 'user' };
-    turns: {
-        /** Complete snapshots, including toolResult messages, in their original order. */
-        messages: (ChatWireMessage & { role: 'assistant' | 'toolResult' })[];
-    }[];
-    error?: string;
+    paused?: boolean;
+    turns: { id: string; index: number; status?: Outcome }[];
 }
 
 /** Resolves when the source ends; callbacks must apply events synchronously. */
-export type ChatEventSource = (receive: (event: ChatEvent) => void, signal: AbortSignal) => Promise<void>;
+export type ChatEventSource = (receive: (event: AgentEventDelivery) => void, signal: AbortSignal) => Promise<void>;
 
 export type ChatSourceFactory = (prompt: string, session: string) => ChatEventSource;

@@ -1,254 +1,296 @@
-import type {
-    ChatBlock,
-    ChatBlockStatus,
-    ChatContent,
-    ChatEvent,
-    ChatMessage,
-    ChatMessageEnd,
-    ChatState,
-    ChatToolBlock,
-    ChatToolResult,
-    ChatWireMessage,
-} from './types.ts';
-import { nextActivity } from './activity.ts';
+import type { JsonValue, MessagePart, Outcome } from '@centlu/agent-core';
+import type { ChatRuntimeEvent } from '~/service/chat/chatRuntime.events.ts';
+import type { ChatBlock, ChatMessage, ChatRun, ChatState, ChatToolBlock, ChatUsage } from './types.ts';
 
 export function createChatState(): ChatState {
-    return { messages: [], runs: [], status: 'idle', turn: 0, nextMessage: 0, runStart: 0 };
+    return { messages: [], runs: [], status: 'idle', turn: 0, unattachedTools: {}, compactions: {} };
 }
 
-function startRun(state: ChatState, now: () => number): ChatState {
-    // ChatSession starts locally before a source may emit its own agent_start.
-    if (state.runs.at(-1)?.status === 'running') return state;
+export function startChatRun(state: ChatState, runId: string, startedAt: number, { prompt, resumed }: { prompt?: string; resumed?: boolean } = {}): ChatState {
+    if (state.runs.some(({ id }) => id === runId)) return state;
+    const run: ChatRun = { id: runId, status: 'running', startedAt, resumed, turns: [] };
+    const messages: ChatMessage[] = prompt === undefined ? state.messages : [...state.messages, {
+        id: `${runId}:prompt`, runId, role: 'user', turn: 0, status: 'complete',
+        blocks: [{ type: 'text', index: 0, text: prompt, status: 'complete' }],
+    }];
+    return { ...state, runs: [...state.runs, run], messages, status: 'running', error: undefined, activity: { phase: 'preparing' } };
+}
+
+type FinalStatus = 'complete' | 'error' | 'cancelled';
+
+export function runOutcome(status: Outcome): FinalStatus {
+    if (status === 'succeeded') return 'complete';
+    if (status === 'cancelled') return 'cancelled';
+    return 'error';
+}
+
+export function settleChatCompactions(compactions: ChatState['compactions'], runId?: string): ChatState['compactions'] {
+    let settled = compactions;
+    for (const [id, event] of Object.entries(compactions)) {
+        if (event.type !== 'context.compaction.started' || event.missingEnd || (runId !== undefined && event.runId !== runId)) continue;
+        if (settled === compactions) settled = { ...compactions };
+        settled[id] = { ...event, missingEnd: true };
+    }
+    return settled;
+}
+
+export function finishChatState(state: ChatState, status: FinalStatus, error: string | undefined, timestamp: number | undefined, runId = state.runs.at(-1)?.id): ChatState {
+    if (runId && state.runs.find(({ id }) => id === runId)?.endedAt !== undefined) return state;
+    const isCurrent = runId === state.runs.at(-1)?.id;
     return {
         ...state,
-        runStart: state.messages.length,
-        runs: [...state.runs, { startMessage: state.messages.length, startedAt: now(), status: 'running' }],
+        ...(isCurrent ? { status, error: status === 'error' ? error : undefined, activity: undefined } : {}),
+        runs: state.runs.map((run) => run.id === runId ? { ...run, endedAt: timestamp, status, paused: undefined } : run),
+        compactions: settleChatCompactions(state.compactions, runId),
+        messages: state.messages.map((message) => message.runId !== runId ? message : {
+            ...message,
+            status: message.status === 'streaming' ? status : message.status,
+            blocks: message.blocks.map((block) => {
+                if (block.type === 'image') return block;
+                if (block.type === 'tool') {
+                    return block.status === 'pending' || block.status === 'running'
+                        ? { ...block, status: status === 'error' ? 'error' : 'cancelled' }
+                        : block;
+                }
+                return block.status === 'streaming' ? { ...block, status } : block;
+            }),
+        }),
     };
 }
 
-function newMessage(state: ChatState, role: ChatMessage['role'], wireId?: string): ChatMessage {
-    const message: ChatMessage = { id: `message-${state.nextMessage++}`, wireId, role, turn: state.turn, blocks: [], status: 'streaming' };
+function ensureTurn(state: ChatState, run: ChatRun, turnId?: string) {
+    if (!turnId) return;
+    const known = run.turns.find(({ id }) => id === turnId);
+    if (known) return known;
+    const turn = { id: turnId, index: ++state.turn };
+    run.turns.push(turn);
+    return turn;
+}
+
+function editMessage(state: ChatState, runId: string, messageId: string, role: ChatMessage['role'], turn: number, seq: number): ChatMessage {
+    const index = state.messages.findIndex((message) => message.runId === runId && (
+        message.wireId === messageId || (role === 'user' && message.id === `${runId}:prompt` && !message.wireId)
+    ));
+    if (index >= 0) {
+        const message = state.messages[index];
+        return (state.messages[index] = { ...message, wireId: messageId, seq: Math.min(message.seq ?? seq, seq), turn: turn || message.turn, blocks: [...message.blocks] });
+    }
+    const message: ChatMessage = { id: JSON.stringify([runId, messageId]), runId, wireId: messageId, seq, role, turn, blocks: [], status: 'streaming' };
     state.messages.push(message);
     return message;
 }
 
-function editMessage(state: ChatState, id: string): ChatMessage {
-    const index = state.messages.findIndex((message) => message.id === id);
-    const message = state.messages[index];
-    return (state.messages[index] = { ...message, blocks: message.blocks.map((block) => ({ ...block })) });
+function newTool(toolCallId: string): ChatToolBlock {
+    return { type: 'tool', index: Number.MAX_SAFE_INTEGER, toolCallId, name: '', argumentsText: '', output: '', status: 'pending' };
 }
 
-function wireId(message: ChatMessageEnd | ChatWireMessage): string | undefined {
-    // Providers may attach responseId only at message_end; timestamp stays stable.
-    return message.timestamp === undefined ? message.responseId : `${message.role}:${message.timestamp}`;
-}
-
-function assistantMessage(state: ChatState): ChatMessage {
-    const active = state.messages.find((message) => message.id === state.activeMessageId && message.role === 'assistant');
-    if (active) return editMessage(state, active.id);
-    const message = newMessage(state, 'assistant');
-    state.activeMessageId = message.id;
-    return message;
-}
-
-function toolBlock(index: number, id: string, name = ''): ChatToolBlock {
-    return { type: 'tool', index, toolCallId: id, name, argumentsText: '', output: '', status: 'pending' };
-}
-
-function completeTool(state: ChatState, tool: ChatToolBlock, isError?: boolean): void {
-    tool.status = isError ? 'error' : 'success';
-    if (tool.completionOrder === undefined) {
-        state.toolCompletionSequence = (state.toolCompletionSequence ?? 0) + 1;
-        tool.completionOrder = state.toolCompletionSequence;
+function editTool(state: ChatState, runId: string, toolCallId: string, message?: ChatMessage): ChatToolBlock {
+    const key = JSON.stringify([runId, toolCallId]);
+    const owner = message ?? state.messages.find((item) => item.runId === runId &&
+        item.blocks.some((block) => block.type === 'tool' && block.toolCallId === toolCallId));
+    const attached = owner?.blocks.find((block): block is ChatToolBlock => block.type === 'tool' && block.toolCallId === toolCallId);
+    const tool = { ...(attached ?? state.unattachedTools[key] ?? newTool(toolCallId)) };
+    if (owner) {
+        const blocks = [...owner.blocks];
+        if (attached) blocks[blocks.indexOf(attached)] = tool;
+        else blocks.push(tool);
+        if (message) message.blocks = blocks;
+        else state.messages[state.messages.indexOf(owner)] = { ...owner, blocks };
+        delete state.unattachedTools[key];
+    } else {
+        state.unattachedTools[key] = tool;
     }
+    return tool;
 }
 
-function resultText(result: ChatToolResult): string {
-    const text = result.content
-        ?.filter((part) => part.type === 'text')
-        .map((part) => part.text ?? '')
-        .join('');
-    if (text) return text;
-    const output = result.structuredContent?.output;
-    return typeof output === 'string' ? output : result.structuredContent ? JSON.stringify(result.structuredContent, null, 2) : '';
-}
-
-function findTool(state: ChatState, id: string, name?: string): ChatToolBlock {
-    for (const message of state.messages.slice(state.runStart)) {
-        if (message.blocks.some((block) => block.type === 'tool' && block.toolCallId === id)) {
-            return editMessage(state, message.id).blocks.find((block) => block.type === 'tool' && block.toolCallId === id) as ChatToolBlock;
-        }
+function runningTool(state: ChatState, runId: string): ChatToolBlock | undefined {
+    for (const message of state.messages) {
+        if (message.runId !== runId) continue;
+        const tool = message.blocks.find((block): block is ChatToolBlock => block.type === 'tool' && block.status === 'running');
+        if (tool) return tool;
     }
-    const message = assistantMessage(state);
-    const block = toolBlock(message.blocks.length, id, name);
-    message.blocks.push(block);
-    return block;
+    return Object.entries(state.unattachedTools).find(([key, tool]) => key.startsWith(`${JSON.stringify([runId]).slice(0, -1)},`) && tool.status === 'running')?.[1];
 }
 
-function snapshotBlocks(content: ChatWireMessage['content'], previous: ChatBlock[], status: ChatBlockStatus): ChatBlock[] {
-    const parts: ChatContent[] = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
-    return parts.flatMap((part, index): ChatBlock[] => {
-        if (part.type === 'text' || part.type === 'thinking') {
-            return [{ type: part.type, index, text: (part.type === 'text' ? part.text : part.thinking) ?? '', status }];
+function resultText(value: JsonValue): string {
+    if (typeof value === 'string') return value;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        let hasImage = false;
+        if (Array.isArray(value.content)) {
+            const text: string[] = [];
+            for (const part of value.content) {
+                if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+                if (part.type === 'text' && typeof part.text === 'string') text.push(part.text);
+                if (part.type === 'image') hasImage = true;
+            }
+            const output = text.join('');
+            if (output) return output;
         }
-        if (part.type === 'toolCall' && part.id) {
-            const existing = previous.find((block) => block.type === 'tool' && block.toolCallId === part.id) as ChatToolBlock | undefined;
-            return [
-                {
-                    ...(existing ?? toolBlock(index, part.id)),
-                    index,
-                    name: part.name ?? existing?.name ?? '',
-                    arguments: part.arguments,
-                    argumentsText: part.arguments === undefined ? (existing?.argumentsText ?? '') : JSON.stringify(part.arguments, null, 2),
-                },
-            ];
+        const structured = value.structuredContent;
+        if (structured && typeof structured === 'object' && !Array.isArray(structured) && typeof structured.output === 'string') return structured.output;
+        if (hasImage) return '';
+    }
+    return JSON.stringify(value, null, 2);
+}
+
+function sortBlocks(blocks: ChatBlock[]): ChatBlock[] {
+    return blocks.sort((left, right) => left.index - right.index);
+}
+
+function replaceContent(state: ChatState, message: ChatMessage, content: MessagePart[]): void {
+    const tools = new Set<string>();
+    const blocks = content.map((part): ChatBlock => {
+        if (part.kind === 'tool_call') {
+            tools.add(part.toolCallId);
+            return { ...editTool(state, message.runId, part.toolCallId, message), index: part.partIndex };
         }
-        return [];
+        if (part.kind === 'image') return { type: 'image', index: part.partIndex, data: part.data, mimeType: part.mimeType };
+        return { type: part.kind === 'text' ? 'text' : 'thinking', index: part.partIndex, text: part.text, status: 'complete' };
     });
+    message.blocks = sortBlocks([...blocks, ...message.blocks.filter((block) => block.type === 'tool' && !tools.has(block.toolCallId))]);
+    message.hasFullContent = true;
 }
 
-/** Close live rows as well as the run; completed tool executions keep their result. */
-export function finishChatState(
-    state: ChatState,
-    status: 'complete' | 'cancelled' | 'error',
-    error?: string,
-    now: () => number = Date.now,
-): ChatState {
-    const finalStatus =
-        state.status === 'error' || state.status === 'cancelled' ? state.status : status === 'complete' && state.error ? 'error' : status;
-    return {
-        ...state,
-        status: finalStatus,
-        error: error ?? state.error,
-        activeMessageId: undefined,
-        activity: undefined,
-        runs: state.runs.map((run, index) =>
-            index === state.runs.length - 1 && run.endedAt === undefined ? { ...run, endedAt: now(), status: finalStatus } : run,
-        ),
-        messages: state.messages.map((message) => ({
-            ...message,
-            status: message.status === 'streaming' ? finalStatus : message.status,
-            blocks: message.blocks.map((block) =>
-                block.type === 'tool'
-                    ? block.status === 'pending' || block.status === 'running'
-                        ? { ...block, status: finalStatus === 'complete' ? 'cancelled' : finalStatus }
-                        : block
-                    : block.status === 'streaming'
-                      ? { ...block, status: finalStatus }
-                      : block,
-            ),
-        })),
-    };
+function updateContextUsage(state: ChatState, usage: ChatUsage | undefined, { timestamp, seq }: ChatRuntimeEvent): void {
+    if (!usage) return;
+    const tokens = usage.contextTokens ?? usage.totalTokens;
+    if (!Number.isFinite(tokens) || tokens < 0 || (tokens === 0 && usage.contextTokens === undefined)) return;
+    const current = state.contextUsage;
+    if (current && (timestamp < current.timestamp || (timestamp === current.timestamp && seq <= current.seq))) return;
+    state.contextUsage = { usage, timestamp, seq };
 }
 
-/** Immutable reduction for agent task events. No transport or React dependencies. */
-export function reduceChatEvent(previous: ChatState, event: ChatEvent, now: () => number = Date.now): ChatState {
-    const state = reduceContentEvent(previous, event, now);
-    if (state === previous) return previous;
-    return { ...state, activity: nextActivity(state, event) };
-}
-
-function reduceContentEvent(previous: ChatState, event: ChatEvent, now: () => number): ChatState {
-    const state: ChatState = { ...previous, messages: [...previous.messages] };
-    switch (event.type) {
-        case 'agent_start':
-            return { ...startRun(state, now), status: 'running', error: undefined, activeMessageId: undefined };
-        case 'turn_start':
-            return { ...startRun(state, now), status: 'running', error: undefined, turn: state.turn + 1, activeMessageId: undefined };
-        case 'message_start':
-        case 'message_end': {
-            const wire = event.message;
-            if (!wire) return previous;
-            const ended = event.type === 'message_end';
-            if (wire.role === 'toolResult') {
-                if (!wire.toolCallId) return previous;
-                const tool = findTool(state, wire.toolCallId, wire.toolName);
-                if (wire.content !== undefined) {
-                    tool.output = resultText({
-                        content: typeof wire.content === 'string' ? [{ type: 'text', text: wire.content }] : wire.content,
-                    });
-                }
-                tool.name = wire.toolName ?? tool.name;
-                tool.durationMs = wire.durationMs ?? tool.durationMs;
-                if (ended) completeTool(state, tool, wire.isError);
-                return state;
+export function reduceChatEvent(previous: ChatState, event: ChatRuntimeEvent): ChatState {
+    if (event.type === 'context.compaction.started' || event.type === 'context.compaction.ended') {
+        const id = event.payload.compactionId;
+        const existing = Object.hasOwn(previous.compactions, id) ? previous.compactions[id] : undefined;
+        if (existing && (event.type === 'context.compaction.started' || existing.type === 'context.compaction.ended')) return previous;
+        const compaction = event.type === 'context.compaction.ended' && existing?.type === 'context.compaction.started'
+            ? {
+                ...event,
+                runId: event.runId ?? existing.runId,
+                startedSeq: existing.seq,
+                payload: { ...event.payload, strategy: event.payload.strategy ?? existing.payload.strategy },
             }
-            const key = wireId(wire);
-            const active = state.messages.find((message) => message.id === state.activeMessageId && message.role === wire.role);
-            const existing =
-                (key && state.messages.slice(state.runStart).find((message) => message.wireId === key)) ||
-                (active && (!key || (ended && !active.wireId && active.status === 'streaming')) ? active : undefined);
-            const message = existing ? editMessage(state, existing.id) : newMessage(state, wire.role, key);
-            const status =
-                wire.stopReason === 'error' ? 'error' : wire.stopReason === 'aborted' ? 'cancelled' : ended ? 'complete' : 'streaming';
-            message.status = status;
-            message.wireId ??= key;
-            message.error = wire.errorMessage;
-            if (wire.content !== undefined) message.blocks = snapshotBlocks(wire.content, message.blocks, status);
-            else for (const block of message.blocks) if (block.type !== 'tool') block.status = status;
-            state.activeMessageId = message.id;
-            if (status === 'error') state.error = wire.errorMessage ?? 'Assistant message failed';
-            return state;
+            : event;
+        const state = { ...previous, compactions: { ...previous.compactions, [id]: compaction } };
+        if (event.type === 'context.compaction.ended' && event.payload.status === 'succeeded') {
+            updateContextUsage(state, event.payload.usage, event);
         }
-        case 'message_update': {
-            const update = event.assistantMessageEvent;
-            if (!update || update.contentIndex === undefined || !/^(thinking|text|toolcall)_(start|delta|end)$/.test(update.type))
-                return previous;
-            const message = assistantMessage(state);
-            const index = update.contentIndex;
-            if (update.type.startsWith('toolcall_')) {
-                let block = message.blocks.find((block) => block.index === index && block.type === 'tool') as ChatToolBlock | undefined;
-                if (!block) {
-                    block = toolBlock(index, update.toolCall?.id ?? update.id ?? `${message.id}:${index}`, update.toolName);
-                    message.blocks.push(block);
-                }
-                block.toolCallId = update.toolCall?.id ?? update.id ?? block.toolCallId;
-                block.name = update.toolCall?.name ?? update.toolName ?? block.name;
-                if (update.type === 'toolcall_delta') block.argumentsText += update.delta ?? '';
-                if (update.toolCall) {
-                    block.arguments = update.toolCall.arguments;
-                    block.argumentsText = JSON.stringify(update.toolCall.arguments ?? {}, null, 2);
-                }
-            } else {
-                const type = update.type.startsWith('thinking_') ? 'thinking' : 'text';
-                let block = message.blocks.find((block) => block.index === index && block.type === type);
-                if (!block || block.type === 'tool') {
-                    block = { type, index, text: '', status: 'streaming' };
-                    message.blocks.push(block);
-                }
-                // Each delta belongs to this assistant message and contentIndex.
-                // Starts may carry redacted thinking; ends only mark completion.
-                if (!update.type.endsWith('_end')) block.text += update.delta ?? '';
-                if (update.type.endsWith('_end')) block.status = 'complete';
-            }
-            message.blocks.sort((a, b) => a.index - b.index);
-            return state;
-        }
-        case 'tool_execution_start':
-        case 'tool_execution_update':
-        case 'tool_execution_end': {
-            if (!event.toolCallId) return previous;
-            const tool = findTool(state, event.toolCallId, event.toolName);
-            tool.name = event.toolName ?? tool.name;
-            if (event.args !== undefined) {
-                tool.arguments = event.args;
-                tool.argumentsText = JSON.stringify(event.args, null, 2);
-            }
-            const result = event.type === 'tool_execution_end' ? event.result : event.partialResult;
-            if (result) tool.output = resultText(result);
-            tool.durationMs = event.durationMs ?? tool.durationMs;
-            if (event.type === 'tool_execution_end') completeTool(state, tool, event.isError);
-            else tool.status = 'running';
-            return state;
-        }
-        case 'turn_end':
-            return { ...state, activeMessageId: undefined };
-        case 'agent_end':
-            return event.willRetry ? state : previous; // Only settled/done closes the agent.
-        case 'agent_settled':
-        case 'done':
-            return finishChatState(state, event.aborted ? 'cancelled' : state.error ? 'error' : 'complete', undefined, now);
-        default:
-            return previous;
+        return state;
     }
+    if (event.type === 'context.compaction.result') return previous;
+    if (event.type === 'run.started') return startChatRun(previous, event.runId, event.timestamp, { resumed: event.resumed });
+    const existing = previous.runs.find(({ id }) => id === event.runId);
+    if (!existing) return previous;
+    if (event.type === 'run.ended') {
+        return finishChatState(previous, runOutcome(event.payload.status), event.payload.error?.message, event.timestamp, event.runId);
+    }
+
+    const run = { ...existing, turns: [...existing.turns] };
+    const state = {
+        ...previous,
+        runs: previous.runs.map((item) => item === existing ? run : item),
+        messages: [...previous.messages],
+        unattachedTools: { ...previous.unattachedTools },
+    };
+    const turnId = event.type === 'turn.started' || event.type === 'turn.ended' ? event.payload.turnId : event.turnId;
+    const turn = ensureTurn(state, run, turnId);
+    const phase = (activity: ChatState['activity']) => {
+        if (!run.paused && run.status === 'running' && state.runs.at(-1) === run && (!turn || turn === run.turns.at(-1))) state.activity = activity;
+    };
+
+    switch (event.type) {
+        case 'run.paused':
+            phase({ phase: event.payload.awaiting ? 'awaiting' : 'paused' });
+            run.paused = true;
+            break;
+        case 'run.resumed':
+            run.paused = undefined;
+            phase({ phase: 'preparing' });
+            break;
+        case 'turn.started':
+            phase({ phase: run.turns.length === 1 ? 'preparing' : 'preparing-answer' });
+            break;
+        case 'turn.ended':
+            run.turns = run.turns.map((item) => item.id === event.payload.turnId ? { ...item, status: event.payload.status } : item);
+            break;
+        case 'message.started':
+        case 'message.ended': {
+            const { messageId, role } = event.payload;
+            const message = editMessage(state, run.id, messageId, role, turn?.index ?? 0, event.seq);
+            if (event.type === 'message.ended') {
+                if (role === 'assistant' && event.payload.usage) {
+                    message.usage = event.payload.usage;
+                    updateContextUsage(state, event.payload.usage, event);
+                }
+                if ('content' in event.payload && Array.isArray(event.payload.content)) replaceContent(state, message, event.payload.content);
+                message.status = 'complete';
+                message.blocks = message.blocks.map((block) => block.type === 'text' || block.type === 'thinking'
+                    ? { ...block, status: 'complete' } : block);
+                if (role === 'assistant') {
+                    const running = runningTool(state, run.id);
+                    if (running) phase({ phase: 'tool', toolName: running.name });
+                    else if (message.blocks.some((block) => block.type === 'tool' && block.status === 'pending')) phase({ phase: 'tool-pending' });
+                    else phase({ phase: 'finishing' });
+                }
+            }
+            break;
+        }
+        case 'message.delta': {
+            const { messageId, partIndex, kind, delta } = event.payload;
+            const message = editMessage(state, run.id, messageId, 'assistant', turn?.index ?? 0, event.seq);
+            if (message.hasFullContent || run.status !== 'running') return previous;
+            const type = kind === 'text' ? 'text' : 'thinking';
+            const index = message.blocks.findIndex((block) => block.index === partIndex && block.type === type);
+            const block = message.blocks[index];
+            const text = block && (block.type === 'text' || block.type === 'thinking') ? block.text : '';
+            if (index >= 0) message.blocks[index] = { type, index: partIndex, text: text + delta, status: 'streaming' };
+            else message.blocks.push({ type, index: partIndex, text: delta, status: 'streaming' });
+            sortBlocks(message.blocks);
+            phase({ phase: type === 'text' ? 'answering' : 'thinking' });
+            break;
+        }
+        case 'tool.call.ready': {
+            const { toolCallId, messageId, toolName, args } = event.payload;
+            const message = editMessage(state, run.id, messageId, 'assistant', turn?.index ?? 0, event.seq);
+            const tool = editTool(state, run.id, toolCallId, message);
+            tool.seq = Math.min(tool.seq ?? event.seq, event.seq);
+            tool.name = toolName;
+            if (args !== undefined) {
+                tool.arguments = args;
+                tool.argumentsText = JSON.stringify(args, null, 2);
+            }
+            if (tool.status === 'pending') phase({ phase: 'tool-pending' });
+            break;
+        }
+        case 'tool.execution.started':
+        case 'tool.execution.updated':
+        case 'tool.execution.ended': {
+            const tool = editTool(state, run.id, event.payload.toolCallId);
+            tool.seq = Math.min(tool.seq ?? event.seq, event.seq);
+            if (event.type === 'tool.execution.started') {
+                tool.name = event.payload.toolName;
+                tool.status = 'running';
+            } else if (event.type === 'tool.execution.updated') {
+                tool.output = resultText(event.payload.snapshot);
+                if (tool.status === 'pending') tool.status = 'running';
+            } else {
+                const { status, result, error } = event.payload;
+                tool.status = status === 'succeeded' ? 'success' : status === 'cancelled' ? 'cancelled' : 'error';
+                if (error || result !== undefined) tool.output = [result === undefined ? '' : resultText(result), error?.message].filter(Boolean).join('\n');
+                if (tool.completionOrder === undefined) tool.completionOrder = state.toolCompletionSequence = (state.toolCompletionSequence ?? 0) + 1;
+            }
+            const running = event.type === 'tool.execution.ended' ? runningTool(state, run.id) : tool;
+            phase(running ? { phase: 'tool', toolName: running.name } : { phase: 'preparing-answer' });
+            break;
+        }
+        case 'retry.started':
+            phase({ ...event.payload, phase: 'retrying', error: event.payload.error.message });
+            break;
+        case 'retry.ended':
+            phase({ phase: 'preparing' });
+            break;
+    }
+    return state;
 }

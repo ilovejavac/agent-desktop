@@ -2,10 +2,10 @@ import { desktop, events, type RemoteJob } from '../../src/shared/lib/ipc.ts';
 import { useJob } from '../../src/shared/lib/use-job.ts';
 
 const normal: Promise<string> = desktop.app.ping();
-const accepted: Promise<string> = desktop.chatRuntime.send('session-1', 'hello');
+const accepted: Promise<void> = desktop.chatRuntime.send('session-1', 'hello');
 events.chatRuntime.event((update) => {
     const sessionId: string = update.sessionId;
-    if ('event' in update) void update.event.type;
+    void update.type;
     void sessionId;
 });
 // @ts-expect-error the runtime accepts a string prompt

@@ -1,87 +1,85 @@
 import { expect, test } from 'bun:test';
-import { BufferedAgentEventStream, type AgentStreamClock } from '@wali/agent-core/text-stream';
+import { SessionManager, createMemoryAgentLife, createMemoryPendingStore, type AgentEvent, type AgentEventDelivery } from '@centlu/agent-core';
+import { chatInput, chatOptions } from '../service/chat/chat-options.ts';
 import { ChatSession } from '../src/features/chat/model/session.ts';
-import type { ChatEvent } from '@wali/agent-core';
+import { eventFactory, textPart } from './chat-fixture.ts';
 
-function coreSource() {
-    const chat = new ChatSession(() => 0);
-    let now = 0;
-    const jobs = new Set<{ at: number; run(): void }>();
-    const clock: AgentStreamClock = {
-        now: () => now,
-        schedule(run, delay) {
-            const job = { at: now + delay, run };
-            jobs.add(job);
-            return () => { jobs.delete(job); };
-        },
-    };
-    const received: ChatEvent[] = [];
-    const output = new BufferedAgentEventStream({ send: async (_type, event) => {
-        chat.receive(event);
-        received.push(event);
-        if (event.assistantMessageEvent?.type === 'text_delta') {
-            const block = chat.getSnapshot().messages.at(-1)?.blocks.findLast(block => block.type === 'text');
-            const prefix = received.filter(e => e.assistantMessageEvent?.type === 'text_delta').map(e => e.assistantMessageEvent!.delta).join('');
-            expect(block?.type === 'text' ? block.text : '').toBe(prefix);
-        }
-    } }, clock);
-    const receive = (event: ChatEvent) => { void output.send(event.type, event).catch(() => {}); };
-    const advance = async (ms: number) => {
-        const end = now + ms;
-        for (;;) {
-            for (let i = 0; i < 12; i++) await Promise.resolve();
-            const next = [...jobs].sort((a, b) => a.at - b.at)[0];
-            if (!next || next.at > end) break;
-            now = next.at;
-            jobs.delete(next);
-            next.run();
-        }
-        now = end;
-        for (let i = 0; i < 12; i++) await Promise.resolve();
-    };
-    return { chat, output, receive, advance, jobs };
+const sessionId = 'session-1';
+
+async function deliverEvents(
+    produce: (publish: (event: AgentEvent) => void) => void | Promise<void>,
+    onEvent: (event: AgentEventDelivery) => void,
+): Promise<void> {
+    const manager = new SessionManager({
+        ...createMemoryPendingStore(),
+        async load_history_from_store() { return []; },
+        async append_history_to_store() {},
+    }, createMemoryAgentLife(), async () => {
+        let publish: (event: AgentEvent) => void;
+        return {
+            subscribe(listener) { publish = listener; return () => {}; },
+            async handleInput() { await produce(publish); },
+            startHeartbeat() {},
+            async waitForEnd() {},
+            async dispose() {},
+        };
+    });
+    const unbind = manager.bindListener(sessionId, {
+        async onEvent(event) { onEvent(event); },
+    });
+    try {
+        await manager.submit({ session: sessionId, options: chatOptions, operation: chatInput('stream fixture') });
+        await manager.close(sessionId);
+    } finally {
+        unbind();
+    }
 }
 
-test('client displays each core-paced delta synchronously and completion arrives after the visible tail', async () => {
-    const h = coreSource();
-    const answer = 'core 自动缓冲，调用方归并后直接显示。'.repeat(6);
-    h.receive({ type: 'turn_start' });
-    h.receive({ type: 'message_start', message: { role: 'assistant', content: [] } });
-    h.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: answer } });
-    h.receive({ type: 'message_end', message: { role: 'assistant', content: answer } });
-    h.receive({ type: 'done' });
-    await h.advance(300);
-    const partial = h.chat.getSnapshot();
-    expect(partial.status).toBe('running');
-    const block = partial.messages[0].blocks[0];
-    expect(block.type === 'text' ? block.text.length : 0).toBeGreaterThan(0);
-    expect(block.type === 'text' ? block.text.length : 0).toBeLessThan(answer.length);
-    await h.advance(5000);
-    await h.output.flush();
-    expect(h.chat.getSnapshot().messages[0].blocks[0]).toMatchObject({ text: answer, status: 'complete' });
-    expect(h.chat.getSnapshot().status).toBe('complete');
-    expect(h.jobs.size).toBe(0);
+test('agent core flushes streaming text before a metadata-only message end', async () => {
+    const event = eventFactory(sessionId);
+    const chat = new ChatSession();
+    const deliveries: AgentEventDelivery[] = [];
+    const firstDelta = Promise.withResolvers<void>();
+    const runId = 'run';
+    const messageId = 'message';
+    const opening = '逐步显示';
+    const tail = '生成的回答。';
+    const text = opening + tail;
+    await deliverEvents(async (publish) => {
+        publish(event({ type: 'run.started', runId, payload: null }));
+        publish(event({ type: 'message.delta', runId, payload: { messageId, kind: 'text', partIndex: 0, delta: opening } }));
+        await firstDelta.promise;
+        publish(event({ type: 'message.delta', runId, payload: { messageId, kind: 'text', partIndex: 0, delta: tail } }));
+        publish(event({ type: 'message.ended', runId, payload: { messageId, role: 'assistant', content: [textPart(text)] } }));
+        publish(event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }));
+    }, (delivery) => {
+        deliveries.push(delivery);
+        chat.receive(delivery);
+        if (delivery.type === 'message.delta') firstDelta.resolve();
+    });
+    expect(deliveries.map(({ type }) => type)).toEqual(['run.started', 'message.delta', 'message.delta', 'message.ended', 'run.ended']);
+    expect(new Set(deliveries.map(({ id }) => id)).size).toBe(deliveries.length);
+    expect(deliveries.at(-2)?.payload).toEqual({ messageId, role: 'assistant' });
+    expect(deliveries.at(-1)?.type).toBe('run.ended');
+    expect(chat.getSnapshot()).toMatchObject({ status: 'complete', messages: [{ blocks: [{ text, status: 'complete' }] }] });
 });
 
-test('client immediately concatenates received thinking and text deltas into their own blocks', () => {
-    const chat = new ChatSession();
-    chat.receive({ type: 'turn_start' });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '先分析' } });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: '回答' } });
-    chat.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: '继续' } });
-    expect(chat.getSnapshot().messages[0].blocks).toMatchObject([
-        { type: 'thinking', text: '先分析' },
-        { type: 'text', text: '回答继续' },
-    ]);
-});
+test('cancellation delivers buffered text and the terminal event without waiting for pacing', async () => {
+    const event = eventFactory(sessionId);
+    const runId = 'interrupted-run';
+    const deliveries: AgentEventDelivery[] = [];
+    const first = '第一段'.repeat(200);
+    const second = '第二段'.repeat(200);
+    await deliverEvents((publish) => {
+        publish(event({ type: 'run.started', runId, payload: null }));
+        publish(event({ type: 'message.delta', runId, payload: { messageId: 'first', kind: 'text', partIndex: 0, delta: first } }));
+        publish(event({ type: 'message.ended', runId, payload: { messageId: 'first', role: 'assistant', content: [textPart(first)] } }));
+        publish(event({ type: 'message.delta', runId, payload: { messageId: 'second', kind: 'text', partIndex: 0, delta: second } }));
+        publish(event({ type: 'run.ended', runId, payload: { status: 'cancelled' } }));
+    }, (delivery) => { deliveries.push(delivery); });
 
-test('history is complete as soon as it is loaded', () => {
-    const chat = new ChatSession();
-    chat.loadHistory([{
-        startedAt: 0, endedAt: 1, status: 'complete',
-        user: { role: 'user', content: '历史问题' },
-        turns: [{ messages: [{ role: 'assistant', content: '历史正文直接显示' }] }],
-    }]);
-    expect(chat.getSnapshot().messages[1].blocks[0]).toMatchObject({ text: '历史正文直接显示', status: 'complete' });
-    expect(chat.getSnapshot().status).toBe('complete');
-});
+    expect(deliveries.map(({ type }) => type)).toEqual(['run.started', 'message.delta', 'message.ended', 'message.delta', 'run.ended']);
+    expect(deliveries[1].payload).toMatchObject({ delta: first });
+    expect(deliveries[3].payload).toMatchObject({ delta: second });
+    expect(deliveries[4].payload).toEqual({ status: 'cancelled' });
+}, 1000);

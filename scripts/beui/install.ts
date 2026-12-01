@@ -61,6 +61,7 @@ const CORE_ITEMS = [
     'message-bubble',
     'streaming-response',
     'prompt-input',
+    'context-meter',
     'agent-activity',
     'agent-progress',
     'reasoning-text',
@@ -130,7 +131,7 @@ interface RegistryItem {
     title: string;
     description: string;
     dependencies?: string[];
-    files: Array<{ path: string; type: string; target?: string; content?: string }>;
+    files?: Array<{ path: string; type: string; target?: string; content?: string }>;
 }
 
 interface FetchedItem extends RegistryItem {
@@ -311,7 +312,7 @@ function provenanceFor(registryPath: string, allItems: RegistryItem[]): string {
         .split('/')
         .pop()!
         .replace(/\.tsx?$/, '');
-    const owner = allItems.find((item) => item.name === stem && item.files.some((file) => file.path === registryPath));
+    const owner = allItems.find((item) => item.name === stem && item.files?.some((file) => file.path === registryPath));
     if (owner) return `${owner.name} · ${ITEM_URL(owner.name)}`;
     return `registry:${registryPath} · ${REGISTRY_URL}`;
 }
@@ -384,7 +385,7 @@ async function fetchWithClosure(allItems: RegistryItem[], wanted: string[]): Pro
     const pathOwners = new Map<string, string[]>();
     const byName = new Map(allItems.map((item) => [item.name, item]));
     for (const item of allItems) {
-        for (const file of item.files) {
+        for (const file of item.files ?? []) {
             const owners = pathOwners.get(file.path) ?? [];
             owners.push(item.name);
             pathOwners.set(file.path, owners);
@@ -411,7 +412,7 @@ async function fetchWithClosure(allItems: RegistryItem[], wanted: string[]): Pro
         const named = candidates.filter((name) => name === stem || name === parent);
         if (named.length) return named;
         return [...candidates]
-            .sort((a, b) => (byName.get(a)?.files.length ?? 0) - (byName.get(b)?.files.length ?? 0) || a.localeCompare(b))
+            .sort((a, b) => (byName.get(a)?.files?.length ?? 0) - (byName.get(b)?.files?.length ?? 0) || a.localeCompare(b))
             .slice(0, 1);
     };
 
@@ -447,7 +448,7 @@ async function main() {
 
     if (opts.list) {
         for (const item of allItems) {
-            const group = item.files[0]?.path.split('/')[1] ?? '?';
+            const group = item.files?.[0]?.path.split('/')[1] ?? '?';
             console.log(`${item.name.padEnd(26)} [${group.padEnd(7)}] ${item.title}`);
         }
         console.log(`\n共 ${allItems.length} 个 item（${REGISTRY_URL}）`);

@@ -11,7 +11,39 @@ markdown.use(tex, { delimiters: 'all', render: () => '' });
 const MAX_FADING_CHUNKS = 12;
 const MAX_FADING_CHARACTERS = 16;
 const MAX_STAGGER_MS = 64;
+const MAX_BURST_GROUPS = 16;
+const MIN_BURST_GROUP_SIZE = 4;
+const BURST_REVEAL_MS = 30;
+const BURST_GROUP_FADE_MS = 12;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function canAnimateText() {
+    return !document.hidden && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function BurstChunk({ text, burst }: { text: string; burst: number }) {
+    const groups = useMemo(() => {
+        const groups: string[] = [];
+        const segments = graphemes.segment(text);
+        const groupSize = Math.max(MIN_BURST_GROUP_SIZE, Math.ceil(text.length / MAX_BURST_GROUPS));
+        let start = 0;
+        while (start < text.length) {
+            const last = segments.containing(start + groupSize - 1);
+            const end = last ? last.index + last.segment.length : text.length;
+            groups.push(text.slice(start, end));
+            start = end;
+        }
+        return groups;
+    }, [text]);
+
+    return (
+        <span data-stream-burst={burst}>
+            {groups.map((group, index) => (
+                <span key={index}>{group}</span>
+            ))}
+        </span>
+    );
+}
 
 function FadingChunk({ text, nextRevealAt }: { text: string; nextRevealAt: RefObject<number> }) {
     const ref = useRef<HTMLSpanElement>(null);
@@ -19,7 +51,7 @@ function FadingChunk({ text, nextRevealAt }: { text: string; nextRevealAt: RefOb
 
     useLayoutEffect(() => {
         const chunk = ref.current;
-        if (!chunk || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!chunk || !canAnimateText()) return;
         const now = performance.now();
         const previousRevealAt = nextRevealAt.current;
         const firstDelay = Math.max(0, previousRevealAt - now);
@@ -51,22 +83,27 @@ function FadingChunk({ text, nextRevealAt }: { text: string; nextRevealAt: RefOb
     );
 }
 
-function StreamingText({ text }: { text: string }) {
-    const [previous, setPrevious] = useState(() => ({ text, chunkStarts: [0] }));
+function StreamingText({ text, burst, fadeCharacters = true }: { text: string; burst?: number; fadeCharacters?: boolean }) {
+    const [previous, setPrevious] = useState(() => ({ text, chunks: [{ start: 0, burst }] }));
     const nextRevealAt = useRef(0);
-    let chunkStarts = previous.chunkStarts;
+    let chunks = previous.chunks;
 
     if (text !== previous.text) {
-        chunkStarts = text.startsWith(previous.text) ? [...chunkStarts, previous.text.length].slice(-MAX_FADING_CHUNKS) : [];
-        setPrevious({ text, chunkStarts });
+        chunks = text.startsWith(previous.text)
+            ? [...chunks, { start: previous.text.length, burst }].slice(-MAX_FADING_CHUNKS)
+            : [];
+        setPrevious({ text, chunks });
     }
 
     return (
         <>
-            {text.slice(0, chunkStarts[0] ?? text.length)}
-            {chunkStarts.map((start, index) => (
-                <FadingChunk key={start} text={text.slice(start, chunkStarts[index + 1])} nextRevealAt={nextRevealAt} />
-            ))}
+            {text.slice(0, chunks[0]?.start ?? text.length)}
+            {chunks.map(({ start, burst }, index) => {
+                const chunk = text.slice(start, chunks[index + 1]?.start);
+                if (burst !== undefined) return <BurstChunk key={start} text={chunk} burst={burst} />;
+                if (fadeCharacters) return <FadingChunk key={start} text={chunk} nextRevealAt={nextRevealAt} />;
+                return <Fragment key={start}>{chunk}</Fragment>;
+            })}
         </>
     );
 }
@@ -125,6 +162,33 @@ function isFenceClosed(token: MarkdownToken, lines: string[]): boolean {
 export function ChatMarkdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
     const tokens = useMemo(() => markdown.parse(text, {}), [text]);
     const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const container = useRef<HTMLDivElement>(null);
+    const animatedBurst = useRef<number>(undefined);
+    const [previous, setPrevious] = useState(() => ({ text, revision: 0, isBurst: text.length > MAX_FADING_CHARACTERS }));
+    let burst = previous.isBurst ? previous.revision : undefined;
+
+    if (text !== previous.text) {
+        const revision = previous.revision + 1;
+        const isBurst = text.length - previous.text.length > MAX_FADING_CHARACTERS && text.startsWith(previous.text);
+        burst = isBurst ? revision : undefined;
+        setPrevious({ text, revision, isBurst });
+    }
+
+    useLayoutEffect(() => {
+        if (!streaming || burst === undefined || burst === animatedBurst.current || !canAnimateText()) return;
+        animatedBurst.current = burst;
+        const groups = container.current?.querySelectorAll(`[data-stream-burst="${burst}"] > span`);
+        if (!groups?.length) return;
+        const stagger = (BURST_REVEAL_MS - BURST_GROUP_FADE_MS) / Math.max(groups.length - 1, 1);
+        groups.forEach((group, index) => {
+            group.animate([{ opacity: 0 }, { opacity: 1 }], {
+                delay: index * stagger,
+                duration: BURST_GROUP_FADE_MS,
+                easing: 'linear',
+                fill: 'backwards',
+            });
+        });
+    }, [burst, streaming]);
 
     function render(tokens: MarkdownToken[]): ReactNode[] {
         let cursor = 0;
@@ -156,9 +220,17 @@ export function ChatMarkdown({ text, streaming = false }: { text: string; stream
                         />,
                     );
                 } else if (token.type === 'code_inline') {
-                    nodes.push(<code key={key}>{token.content}</code>);
+                    nodes.push(
+                        <code key={key}>
+                            {streaming && typeof document !== 'undefined' && token.content ? (
+                                <StreamingText text={token.content} burst={burst} fadeCharacters={false} />
+                            ) : (
+                                token.content
+                            )}
+                        </code>,
+                    );
                 } else if (token.type === 'text' && token.content && streaming && typeof document !== 'undefined') {
-                    nodes.push(<StreamingText key={key} text={token.content} />);
+                    nodes.push(<StreamingText key={key} text={token.content} burst={burst} />);
                 } else if (token.type === 'softbreak' || token.type === 'hardbreak') {
                     nodes.push(<br key={key} />);
                 } else if (token.type === 'hr') {
@@ -209,7 +281,7 @@ export function ChatMarkdown({ text, streaming = false }: { text: string; stream
     }
 
     return (
-        <div className="min-w-0 break-words [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:my-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:my-3 [&_h3]:font-semibold [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2">
+        <div ref={container} className="min-w-0 break-words [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:my-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:my-3 [&_h3]:font-semibold [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2">
             {render(tokens)}
         </div>
     );

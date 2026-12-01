@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatEvent, ChatState, ChatToolBlock } from './types.ts';
+import type { ChatActivity } from './types.ts';
 
 const TOOL_PHRASES: [RegExp, string[]][] = [
     [/(memory|recall)/, ['检索记忆中', '找找线索', '正在查找相关记忆', '回顾一下已有信息', '正在从记忆中寻找相关上下文', '等记忆检索返回']],
@@ -60,11 +60,14 @@ const PHASE_PHRASES = {
     'preparing-answer': ['准备回答', '组织语言中', '正在组织回答思路', '正在等待后续内容', '正在准备接下来要输出的内容', '整理一下再继续'],
     answering: ['正在回答', '继续输出', '正在生成回答内容', '回答还在继续', '正在把本次回答逐步呈现出来', '一点点展开说明'],
     finishing: ['正在收尾', '收尾中', '正在完成本次响应', '等待执行结束', '正在等待这次执行的结束确认', '等最后的完成信号'],
-    retrying: ['正在重试', '再试一次', '正在重新请求模型', '等待重试结果', '正在等待重新发起的请求返回', '重新建立响应中'],
+    paused: ['运行已暂停'],
+    awaiting: ['等待外部任务完成'],
+    compacting: ['正在压缩对话历史', '正在精简对话内容', '正在整理对话要点', '正在提炼关键细节', '正在归纳已有信息', '正在梳理对话脉络', '正在保留关键信息'],
 };
 
 /** Alternatives describe the same activity; a timer never invents a new execution phase. */
 export function activityPhrases(activity?: ChatActivity): string[] {
+    if (activity?.phase === 'retrying') return [`正在重试（${activity.attempt}/${activity.maxAttempts}）`];
     if (!activity || activity.phase !== 'tool') return PHASE_PHRASES[activity?.phase ?? 'preparing'];
     const name = activity.toolName.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
     return (
@@ -85,44 +88,4 @@ export function toolActivityLabel(toolName: string): string {
 
 export function activityLabel(activity?: ChatActivity): string {
     return activityPhrases(activity)[0];
-}
-
-/** Only start/delta/end events change the phase; there is no presumed phase order. */
-export function nextActivity(state: ChatState, event: ChatEvent): ChatActivity | undefined {
-    if (state.status !== 'running') return undefined;
-    const currentTools = state.messages
-        .slice(state.runStart)
-        .flatMap((message) => message.blocks)
-        .filter((block): block is ChatToolBlock => block.type === 'tool');
-    const running = [...currentTools].reverse().find((tool) => tool.status === 'running');
-    const afterTool = (): ChatActivity => (running ? { phase: 'tool', toolName: running.name } : { phase: 'preparing-answer' });
-    if (event.type === 'agent_start') return state.activity ?? { phase: 'preparing' };
-    if (event.type === 'turn_start')
-        return running
-            ? afterTool()
-            : {
-                  phase: state.messages.slice(state.runStart).some((message) => message.role === 'assistant')
-                      ? 'preparing-answer'
-                      : 'preparing',
-              };
-    if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update') {
-        return { phase: 'tool', toolName: currentTools.find((tool) => tool.toolCallId === event.toolCallId)?.name ?? event.toolName ?? '' };
-    }
-    if (event.type === 'tool_execution_end' || event.message?.role === 'toolResult') return afterTool();
-    const update = event.assistantMessageEvent;
-    if (event.type === 'message_update' && update) {
-        if (/^thinking_(start|delta)$/.test(update.type)) return { phase: 'thinking' };
-        if (update.type === 'thinking_end' || update.type === 'text_start') return { phase: 'preparing-answer' };
-        if (update.type === 'text_delta') return { phase: 'answering' };
-        if (update.type === 'text_end') return { phase: 'finishing' };
-        if (/^toolcall_(start|delta|end)$/.test(update.type)) return { phase: 'tool-pending' };
-    }
-    if (event.type === 'message_end' && event.message?.role === 'assistant') {
-        if (currentTools.some((tool) => tool.status === 'pending' || tool.status === 'running')) {
-            return running ? afterTool() : { phase: 'tool-pending' };
-        }
-        return { phase: event.message.stopReason === 'toolUse' ? 'preparing-answer' : 'finishing' };
-    }
-    if (event.type === 'agent_end' && event.willRetry) return { phase: 'retrying' };
-    return state.activity;
 }

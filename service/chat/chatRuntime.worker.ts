@@ -1,186 +1,156 @@
-import { randomUUID } from 'node:crypto';
-import { AgentSessionService } from '@wali/agent-core';
+import { createFileBasedHistoryAppendLoader, createManager, createMemoryAgentLife, createMemoryPendingStore, type AgentEvent, type AgentEventListener } from '@centlu/agent-core';
 import { emit } from '~/electron/service.ts';
-import { createChatState, reduceChatEvent } from '../../src/features/chat/model/events.ts';
-import type { ChatEvent, ChatState } from '../../src/features/chat/model/types.ts';
-import { resolveSessionFile } from '../session/session-paths.ts';
+import { sessionStorageDirectory, validateSessionId } from '../session/session-paths.ts';
 import { ensureSession, getSession } from '../session/session.sqlite.ts';
-import { createChatContextStore } from './chat-context.ts';
-import { createChatHistory, readChatHistory } from './chat-history.ts';
-import { chatOptions as options } from './chat-options.ts';
-import type { ChatRuntimeActivity, ChatRuntimeOutcome, ChatRuntimeSnapshot } from './chatRuntime.events.ts';
+import { chatInput, chatOptions } from './chat-options.ts';
+import type { ChatRuntimeActivity, ChatRuntimeEvent, ChatRuntimeHistoryEvent, ChatRuntimeRun, ChatRuntimeSnapshot } from './chatRuntime.events.ts';
 
-interface LiveRequest {
-    controller: AbortController;
-    archiveId: string;
-    state: ChatState;
-}
-
-interface LiveSession {
-    service: AgentSessionService;
-    journal: string;
-    archive: Awaited<ReturnType<typeof createChatHistory>>;
-    requests: Map<string, LiveRequest>;
-    revision: number;
-}
-
-const idleMs = 30 * 60_000;
-const sessions = new Map<string, Promise<LiveSession>>();
-let sequence = 0;
-const activeSessions = new Set<string>();
+const activeRuns = new Map<string, ChatRuntimeRun>();
+const latestRuns = new Map<string, { id: string; hasText: boolean }>();
+const pendingResumes = new Map<string, { previousRunId: string }>();
+const resumeStarts = new Map<string, 'history' | 'live'>();
+const pending = createMemoryPendingStore();
+const historyStore = createFileBasedHistoryAppendLoader(sessionStorageDirectory());
+const manager = createManager({
+    ...pending,
+    ...historyStore,
+    append_history_to_store(sessionId, event) {
+        return historyStore.append_history_to_store(sessionId, withResumeOrigin(event, 'history'));
+    },
+}, createMemoryAgentLife());
 let activityRevision = 0;
 
-function readActivity(): ChatRuntimeActivity {
-    return { revision: activityRevision, sessionIds: [...activeSessions] };
-}
-
-function publishActivity(sessionId: string, active: boolean): void {
-    if (active) activeSessions.add(sessionId);
-    else activeSessions.delete(sessionId);
-    activityRevision++;
-    void emit.chatRuntime.activity(readActivity()).catch((error) => console.error('[chatRuntime:activity]', error));
-}
-
-function validateSessionId(sessionId: string): void {
-    if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('INVALID_SESSION_ID');
-}
-
-function openSession(sessionId: string, prompt: string, previous?: LiveSession): Promise<LiveSession> {
-    const opening = (async () => {
-        const record = ensureSession(sessionId, prompt.trim().slice(0, 30));
-        const journal = resolveSessionFile(sessionId, record.storage);
-        const archive = previous?.journal === journal ? previous.archive : await createChatHistory(journal);
-        const service = await AgentSessionService.create({
-            id: sessionId,
-            stream: { send: async () => {} },
-            persistence: {
-                contextStore: createChatContextStore(record, journal),
-                initialOptions: options,
-                loadLegacyMessages: async () => (await readChatHistory(sessionId, journal)).flatMap((run) => [
-                    run.user,
-                    ...run.turns.flatMap((turn) => turn.messages),
-                ]),
-            },
-        });
-        const session = { service, journal, archive, requests: new Map<string, LiveRequest>(), revision: 0 };
-        void service.close(idleMs).then(() => {
-            if (!session.requests.size) remove();
-        });
-        return session;
-    })();
-    function remove() {
-        if (sessions.get(sessionId) === opening) sessions.delete(sessionId);
+function withResumeOrigin<Event extends ChatRuntimeEvent>(event: Event, channel: 'history' | 'live'): Event {
+    if (event.type !== 'run.started') return event;
+    const firstChannel = resumeStarts.get(event.id);
+    if (firstChannel) {
+        if (firstChannel !== channel) resumeStarts.delete(event.id);
+    } else {
+        const request = pendingResumes.get(event.sessionId);
+        if (!request || request.previousRunId === event.runId) return event;
+        pendingResumes.delete(event.sessionId);
+        resumeStarts.set(event.id, channel);
     }
-    sessions.set(sessionId, opening);
-    void opening.catch(remove);
-    return opening;
+    return { ...event, resumed: true };
+}
+
+async function readActivity(): Promise<ChatRuntimeActivity> {
+    const revision = activityRevision;
+    const running = new Set(activeRuns.keys());
+    const sessions = await manager.getActiveSessions();
+    const sessionIds = sessions.map(({ sessionId }) => sessionId).filter((sessionId) => running.has(sessionId));
+    return { revision, sessionIds };
+}
+
+function publishActivity(): void {
+    activityRevision++;
+    void readActivity()
+        .then((activity) => emit.chatRuntime.activity(activity))
+        .catch((error) => console.error('[chatRuntime:activity]', error));
+}
+
+function hasSavedUserInput(history: AgentEvent[]): boolean {
+    return history.some((event) => event.type === 'message.ended' && event.payload.role === 'user' && !!event.payload.content?.length);
+}
+
+function resumableRunId(sessionId: string, history: AgentEvent[]): string | undefined {
+    const started = history.findLast((event) => event.type === 'run.started');
+    if (!started || activeRuns.has(sessionId) || !hasSavedUserInput(history)) return;
+
+    const ended = history.findLast((event): event is Extract<AgentEvent, { type: 'run.ended' }> =>
+        event.type === 'run.ended' && event.runId === started.runId);
+    const latest = latestRuns.get(sessionId);
+    if (latest && (latest.id !== started.runId || latest.hasText || !ended)) return;
+    if (ended?.payload.status === 'succeeded') return;
+
+    const hasText = history.some((event) => event.runId === started.runId && event.type === 'message.ended' &&
+        event.payload.role === 'assistant' && event.payload.content?.some((part) => part.kind === 'text' && part.text.trim()));
+    if (!hasText) return started.runId;
+}
+
+const listener: AgentEventListener = {
+    async onEvent(delivery) {
+        const event = withResumeOrigin(delivery, 'live');
+        const { sessionId, runId } = event;
+        const active = activeRuns.get(sessionId);
+        if (event.type === 'run.started') {
+            latestRuns.set(sessionId, { id: event.runId, hasText: false });
+            activeRuns.set(sessionId, { runId: event.runId, events: [event] });
+            publishActivity();
+        } else if (active && active.runId === runId) {
+            if (event.type === 'run.ended') {
+                activeRuns.delete(sessionId);
+                publishActivity();
+            } else {
+                active.events.push(event);
+                if (event.type === 'message.delta' && event.payload.kind === 'text' && event.payload.delta.trim()) {
+                    latestRuns.get(sessionId)!.hasText = true;
+                }
+            }
+        }
+        await emit.chatRuntime.event(event);
+    },
+};
+
+async function submit(sessionId: string, prompt?: string): Promise<void> {
+    let resumeRequest: { previousRunId: string } | undefined;
+    if (prompt !== undefined) {
+        ensureSession(sessionId, prompt.trim().slice(0, 30));
+        pendingResumes.delete(sessionId);
+    } else {
+        const previousRunId = getSession(sessionId) && resumableRunId(sessionId, await historyStore.load_history_from_store(sessionId));
+        if (!previousRunId || pendingResumes.has(sessionId)) throw new Error('SESSION_NOT_RESUMABLE');
+        resumeRequest = { previousRunId };
+        pendingResumes.set(sessionId, resumeRequest);
+    }
+
+    manager.bindListener(sessionId, listener);
+    try {
+        await manager.submit({
+            session: sessionId,
+            options: chatOptions,
+            operation: prompt === undefined ? { kind: 'user-resume' } : chatInput(prompt),
+        });
+    } catch (error) {
+        if (resumeRequest && pendingResumes.get(sessionId) === resumeRequest) pendingResumes.delete(sessionId);
+        await pending.recall_pending_messages(sessionId);
+        throw error;
+    }
 }
 
 export default {
     activity: readActivity,
 
-    async history(sessionId: string) {
+    async history(sessionId: string): Promise<ChatRuntimeHistoryEvent[]> {
         validateSessionId(sessionId);
-        return readChatHistory(sessionId, resolveSessionFile(sessionId, getSession(sessionId)?.storage));
+        return getSession(sessionId) ? historyStore.load_history_from_store(sessionId) : [];
     },
 
     async snapshot(sessionId: string): Promise<ChatRuntimeSnapshot> {
         validateSessionId(sessionId);
         for (;;) {
-            const opening = sessions.get(sessionId);
-            const session = await opening;
-            const revision = session?.revision;
-            const requests = [...(session?.requests ?? [])];
-            const journal = session?.journal ?? resolveSessionFile(sessionId, getSession(sessionId)?.storage);
-            const history = await readChatHistory(sessionId, journal, new Set(requests.map(([, request]) => request.archiveId)));
-            if (sessions.get(sessionId) !== opening || session?.revision !== revision) continue;
-            return { sequence, history, requests: requests.map(([requestId, { state }]) => ({ requestId, state })) };
+            const active = activeRuns.get(sessionId);
+            const history = getSession(sessionId) ? await historyStore.load_history_from_store(sessionId) : [];
+            if (active !== activeRuns.get(sessionId)) continue;
+            const snapshot = { history, hasResumeContext: hasSavedUserInput(history), contextWindow: chatOptions.setting.contextWindow };
+            if (!active) return snapshot;
+            return { ...snapshot, run: { runId: active.runId, events: [...active.events] } };
         }
     },
 
-    async send(sessionId: string, prompt: string, requestId: string = randomUUID()): Promise<string> {
+    async send(sessionId: string, prompt: string): Promise<void> {
         validateSessionId(sessionId);
         if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('INVALID_PROMPT');
-        if (typeof requestId !== 'string' || !requestId.trim()) throw new Error('INVALID_REQUEST_ID');
-
-        let opening = sessions.get(sessionId) ?? openSession(sessionId, prompt);
-        let session = await opening;
-        while (session.service.closed) {
-            await session.service.close();
-            if (sessions.get(sessionId) === opening) sessions.delete(sessionId);
-            opening = sessions.get(sessionId) ?? openSession(sessionId, prompt, session);
-            session = await opening;
-        }
-        const { service, archive, requests } = session;
-        if (requests.has(requestId)) throw new Error('DUPLICATE_REQUEST_ID');
-
-        const controller = new AbortController();
-        const identity = { sessionId, requestId };
-        const request = {
-            controller,
-            archiveId: randomUUID(),
-            state: reduceChatEvent(createChatState(), { type: 'agent_start' }),
-        };
-        requests.set(requestId, request);
-        session.revision++;
-        if (requests.size === 1) publishActivity(sessionId, true);
-        const removeRequest = () => {
-            requests.delete(requestId);
-            session.revision++;
-            if (requests.size) return;
-            publishActivity(sessionId, false);
-            if (service.closed && sessions.get(sessionId) === opening) sessions.delete(sessionId);
-        };
-        const started = archive.start(request.archiveId, prompt);
-        void started.catch(() => controller.abort());
-        const publish = (event: ChatEvent) => {
-            request.state = reduceChatEvent(request.state, event);
-            return emit.chatRuntime.event({ ...identity, sequence: ++sequence, event });
-        };
-        const settle = async (result: ChatRuntimeOutcome) => {
-            try {
-                await started;
-                await archive.end(request.archiveId, result);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                result = { status: 'error', error: message };
-            }
-            removeRequest();
-            await emit.chatRuntime.event({ ...identity, sequence: ++sequence, ...result });
-        };
-        const turn = service.receive(
-            { prompt, options },
-            {
-                requestId,
-                signal: controller.signal,
-                async onMessageEnd(message) {
-                    await started;
-                    await archive.message(request.archiveId, message);
-                },
-                stream: {
-                    send: async (_type, event) => {
-                        await started;
-                        if (event.type === 'turn_start') await archive.turn(request.archiveId);
-                        return publish(event);
-                    },
-                },
-            },
-        );
-        void turn
-            .then(
-                () => settle({ status: 'complete' }),
-                (cause) => {
-                    if (controller.signal.aborted) return settle({ status: 'cancelled' });
-                    const error = cause instanceof Error ? cause.message : String(cause);
-                    return settle({ status: 'error', error });
-                },
-            )
-            .catch((error) => console.error('[chatRuntime:event]', error));
-        return requestId;
+        return submit(sessionId, prompt);
     },
 
-    async abort(sessionId: string, requestId: string): Promise<void> {
-        const session = await sessions.get(sessionId);
-        session?.requests.get(requestId)?.controller.abort();
+    async resume(sessionId: string): Promise<void> {
+        validateSessionId(sessionId);
+        return submit(sessionId);
+    },
+
+    async abort(sessionId: string): Promise<void> {
+        validateSessionId(sessionId);
+        await manager.submit({ session: sessionId, options: chatOptions, operation: { kind: 'user-interrupt' } });
     },
 };

@@ -1,9 +1,10 @@
-import type { ChatEvent, ChatEventSource } from './types.ts';
+import type { AgentEventDelivery } from '@centlu/agent-core';
+import type { ChatEventSource } from './types.ts';
 
 /** The caller supplies the actual task event channel; the renderer never assumes its name. */
 export function createTaskChatSource(
     job: { result: Promise<unknown>; abort(): Promise<void> },
-    subscribe: (receive: (event: ChatEvent) => void) => () => void,
+    subscribe: (receive: (event: AgentEventDelivery) => void) => () => void,
 ): ChatEventSource {
     return async (receive, signal) => {
         // result remains the task lifetime, including cleanup after cancellation.

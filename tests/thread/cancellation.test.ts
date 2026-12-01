@@ -21,7 +21,7 @@ test('real automation task: concurrent workers isolate streams; control cancels 
         platform: 'node',
         alias: { '~': process.cwd() },
         logLevel: 'silent',
-        external: ['@wali/agent-core'],
+        external: ['@centlu/agent-core'],
         plugins: [ipcModulesPlugin()],
     });
     const received = new Map<string, number[]>();
@@ -206,7 +206,7 @@ test('real worker acceptance is independent of consumer ACKs; occupied pool stil
         platform: 'node',
         alias: { '~': process.cwd() },
         logLevel: 'silent',
-        external: ['@wali/agent-core'],
+        external: ['@centlu/agent-core'],
         plugins: [ipcModulesPlugin()],
     });
     const stream = new TaskStream();

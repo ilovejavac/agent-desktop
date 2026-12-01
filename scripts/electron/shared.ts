@@ -73,7 +73,7 @@ export function electronWorkerBuildOptions(minify: boolean, extraPlugins: Plugin
             { in: path.join(ROOT, 'electron/thread/pool-entry.ts'), out: 'thread-pool' },
             { in: path.join(ROOT, 'electron/thread/worker.ts'), out: 'thread-worker' },
         ],
-        external: ['electron', '@wali/agent-core', 'bun:sqlite'],
+        external: ['electron', '@centlu/agent-core', 'bun:sqlite'],
         outExtension: { '.js': '.mjs' },
         format: 'esm',
         banner: {
