@@ -29,10 +29,11 @@ test('共享池配置与容量推导', () => {
     expect(DEFAULT_POOL).not.toHaveProperty('concurrency');
 });
 
-test('chat runtime has one resident worker in a dedicated lazy pool', () => {
+test('chat runtime and actions share one resident worker in a dedicated lazy pool', () => {
     expect(poolIdFor('chatRuntime')).toBe('chatRuntime');
+    expect(poolIdFor('actions')).toBe('chatRuntime');
     expect(poolFor('chatRuntime')).toMatchObject({ minWorkers: 1, maxWorkers: 1, lazy: true });
-    expect(groupsOfPool('shared', ['automation', 'chatRuntime', 'highlight'])).toEqual(['automation']);
+    expect(groupsOfPool('shared', ['automation', 'actions', 'chatRuntime', 'highlight'])).toEqual(['automation']);
 });
 
 test('着色独立成池：懒启动、无常驻 worker、上限 2', () => {

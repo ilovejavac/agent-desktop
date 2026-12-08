@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import * as agentCore from '@centlu/agent-core';
+import { moduleContext } from '../electron/thread/context.ts';
 import type { AgentCore, AgentEvent, AgentEventDelivery } from '@centlu/agent-core';
 import {
     createAgentLifeFromPersistence,
@@ -15,6 +16,211 @@ import {
 } from '../node_modules/@centlu/agent-core/src/agent/store/index.ts';
 import { SessionManager } from '../node_modules/@centlu/agent-core/src/session-manager.ts';
 import { chatFixtureProfile, chatOptions, eventFactory, textPart } from './chat-fixture.ts';
+
+test('actions list and compact use the same manager without creating a user prompt', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wali-chat-actions-'));
+    const databasePath = join(directory, 'wali.sqlite3');
+    const processOptions = { env: { WALI_JSON_DATA_DIR: directory, WALI_DATABASE_PATH: databasePath }, cwd: process.cwd };
+    const selection = { modelId: chatFixtureProfile.modelId, thinkingLevel: chatFixtureProfile.thinkingLevel };
+    const compactions: agentCore.SubmitRequest[] = [];
+    const deliveries: AgentEventDelivery[] = [];
+    const sessionId = 'compact-session';
+    const skill = { name: 'fixture', description: 'Example', path: join(directory, 'fixture', 'SKILL.md'), content: 'example' };
+    let builds = 0;
+    let skills: typeof skill[] = [];
+    let listener: agentCore.AgentEventListener;
+    try {
+        const bundle = await build({
+            stdin: {
+                contents: `export { default as actions } from './service/actions/actions.worker.ts';
+                    export { saveModelProfile } from './service/model/model.sqlite.ts';
+                    export { ensureSession } from './service/session/session.sqlite.ts';`,
+                resolveDir: process.cwd(),
+            },
+            bundle: true,
+            write: false,
+            platform: 'node',
+            format: 'cjs',
+            external: ['@centlu/agent-core', '~/electron/service.ts', '~/electron/thread/context.ts', 'bun:sqlite'],
+        });
+        const module = { exports: {} as {
+            actions: typeof import('../service/actions/actions.worker.ts').default;
+            saveModelProfile: typeof import('../service/model/model.sqlite.ts').saveModelProfile;
+            ensureSession: typeof import('../service/session/session.sqlite.ts').ensureSession;
+        } };
+        vm.runInNewContext(bundle.outputFiles[0].text, {
+            module,
+            exports: module.exports,
+            process: processOptions,
+            require(id: string) {
+                if (id === 'node:process') return processOptions;
+                if (id === '~/electron/thread/context.ts') return { moduleContext };
+                if (id === '~/electron/service.ts') return { emit: { chatRuntime: { async event(event: AgentEventDelivery) {
+                    expect(moduleContext.getStore()).toBe('chatRuntime');
+                    deliveries.push(event);
+                } } } };
+                if (id === '@centlu/agent-core') return {
+                    createManagerBuilder() {
+                        return {
+                            prompt() { return this; },
+                            skill() { return this; },
+                            build() {
+                                builds++;
+                                return {
+                                    async getSkills() { return skills; },
+                                    bindListener(_id: string, next: agentCore.AgentEventListener) { listener = next; },
+                                    async submit(request: agentCore.SubmitRequest) {
+                                        compactions.push(request);
+                                        const payload = { compactionId: 'manual', trigger: 'manual' as const };
+                                        const timestamp = Date.now();
+                                        await listener.onEvent({ sessionId, timestamp, id: 'compact-start', seq: 1, type: 'context.compaction.started', payload });
+                                        await listener.onEvent({
+                                            sessionId, timestamp, id: 'compact-end', seq: 2, type: 'context.compaction.ended',
+                                            payload: { ...payload, status: 'succeeded' },
+                                        });
+                                    },
+                                };
+                            },
+                        };
+                    },
+                };
+                return require(id);
+            },
+        });
+        const { actions, saveModelProfile, ensureSession } = module.exports;
+        const [system, emptySkills] = await actions.list(undefined, 'zh-CN');
+        expect(system).toEqual({ id: 'system', label: '系统', commands: [
+            { id: 'compact', name: '/compact', description: '压缩当前对话的上下文', icon: 'compact', disabled: true, executeId: 'compact' },
+        ] });
+        expect(emptySkills).toEqual({ id: 'skills', label: '技能', commands: [] });
+        skills = [skill];
+        const { name, description, path } = skill;
+        const id = (await actions.list())[1].commands[0]?.id;
+        expect((await actions.list())[1].commands).toEqual([{ id, name, description, icon: 'skill', disabled: false, insert: { name, path } }]);
+        await expect(actions.execute('unknown', {})).rejects.toThrow('COMMAND_NOT_FOUND');
+        await expect(actions.execute('compact', { sessionId, selection })).rejects.toThrow('COMPACTION_UNAVAILABLE');
+        saveModelProfile(chatFixtureProfile);
+        ensureSession(sessionId, 'Existing session');
+        expect((await actions.list(sessionId))[0].commands[0].disabled).toBe(false);
+        await moduleContext.run('actions', () => actions.execute('compact', { sessionId, selection }));
+        expect(builds).toBe(1);
+        expect(compactions).toEqual([{
+            session: sessionId,
+            operation: { kind: 'user-compact' },
+            options: chatOptions,
+            credentials: { apiKey: chatFixtureProfile.apiKey },
+        }]);
+        expect(deliveries.map(({ type }) => type)).toEqual(['context.compaction.started', 'context.compaction.ended']);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test('only the explicit first prompt requests a Core title and publishes the persisted result', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wali-chat-title-'));
+    const databasePath = join(directory, 'wali.sqlite3');
+    const processOptions = { env: { WALI_JSON_DATA_DIR: directory, WALI_DATABASE_PATH: databasePath }, cwd: process.cwd };
+    const database = new Database(databasePath);
+    database.run(`CREATE TABLE model_profiles (
+        model_id TEXT PRIMARY KEY,
+        config TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    ) STRICT`);
+    database.run(`CREATE TABLE model_preferences (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) STRICT`);
+    const now = Date.now();
+    database.run('INSERT INTO model_profiles (model_id, config, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+        chatFixtureProfile.modelId,
+        JSON.stringify(chatFixtureProfile),
+        now,
+        now,
+    ]);
+    database.close();
+
+    const requests: agentCore.SubmitRequest[] = [];
+    const titles: { sessionId: string; title: string }[] = [];
+    const generated = Promise.withResolvers<agentCore.TitleResult>();
+    const sessionId = 'new-session';
+    try {
+        const bundle = await build({
+            entryPoints: ['service/chat/chatRuntime.worker.ts'],
+            bundle: true,
+            write: false,
+            platform: 'node',
+            format: 'cjs',
+            external: ['@centlu/agent-core', '~/electron/service.ts', '~/electron/thread/context.ts', 'bun:sqlite'],
+        });
+        const module = { exports: {} as typeof import('../service/chat/chatRuntime.worker.ts') };
+        vm.runInNewContext(bundle.outputFiles[0].text, {
+            module,
+            exports: module.exports,
+            process: processOptions,
+            require(id: string) {
+                if (id === 'node:process') return processOptions;
+                if (id === '~/electron/thread/context.ts') return { moduleContext };
+                if (id === '~/electron/service.ts')
+                    return {
+                        emit: {
+                            chatRuntime: {
+                                async event() {},
+                                async activity() {},
+                                async title(payload: { sessionId: string; title: string }) {
+                                    titles.push(payload);
+                                },
+                            },
+                        },
+                    };
+                if (id === '@centlu/agent-core') {
+                    return {
+                        createManagerBuilder() {
+                            const builder = {
+                                prompt() {
+                                    return builder;
+                                },
+                                skill() {
+                                    return builder;
+                                },
+                                build() {
+                                    return {
+                                        bindListener() {},
+                                        async close() {},
+                                        async submit(request: agentCore.SubmitRequest) {
+                                            requests.push(request);
+                                            return request.title ? { title: generated.promise } : {};
+                                        },
+                                    };
+                                },
+                            };
+                            return builder;
+                        },
+                    };
+                }
+                return require(id);
+            },
+        });
+
+        const selection = { modelId: chatFixtureProfile.modelId, thinkingLevel: chatFixtureProfile.thinkingLevel };
+        await module.exports.default.send(sessionId, 'First message', 'steer', selection, [], true);
+        expect(requests).toHaveLength(1);
+        expect(requests[0].title).toBe(true);
+
+        generated.resolve({ title: 'Core 标题' });
+        const deadline = performance.now() + 1_000;
+        while (titles.length === 0 && performance.now() < deadline) await Bun.sleep(5);
+        expect(titles).toEqual([{ sessionId, title: 'Core 标题' }]);
+        const persisted = new Database(databasePath);
+        expect(persisted.query('SELECT title FROM sessions WHERE id = ?').get(sessionId)).toEqual({ title: 'Core 标题' });
+        persisted.close();
+
+        await module.exports.default.send(sessionId, 'Follow up', 'steer', selection);
+        expect(requests[1].title).toBeUndefined();
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
 
 test('worker exposes saved history to Core for both resume and new prompts after a restart', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'wali-chat-runtime-'));
@@ -66,12 +272,13 @@ test('worker exposes saved history to Core for both resume and new prompts after
             write: false,
             platform: 'node',
             format: 'cjs',
-            external: ['@centlu/agent-core', '~/electron/service.ts', 'bun:sqlite'],
+            external: ['@centlu/agent-core', '~/electron/service.ts', '~/electron/thread/context.ts', 'bun:sqlite'],
         });
         const runtimeDependencies = {
             process: options,
             require(id: string) {
                 if (id === 'node:process') return options;
+                if (id === '~/electron/thread/context.ts') return { moduleContext };
                 if (id === '~/electron/service.ts')
                     return {
                         emit: {
@@ -95,6 +302,9 @@ test('worker exposes saved history to Core for both resume and new prompts after
                             historyDirectories.push(directory);
                             const builder = {
                                 prompt() {
+                                    return builder;
+                                },
+                                skill() {
                                     return builder;
                                 },
                                 build() {

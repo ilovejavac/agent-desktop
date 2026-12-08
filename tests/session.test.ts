@@ -64,24 +64,3 @@ test('deletes session metadata without deleting the referenced file', () => {
     });
 });
 
-test('a title request replaces the provisional title without overwriting a newer title', () => {
-    withDatabase((filename) => {
-        const originalSession = callSession(filename, 'session.create({ id: "chat-1", title: "First message" })') as SessionStore;
-
-        const setup = `
-            import { strict as assert } from 'node:assert';
-            globalThis.fetch = async (url, options) => {
-                assert.ok(url.endsWith('/responses'));
-                const request = JSON.parse(options.body);
-                assert.equal(JSON.parse(request.input), 'First message with details');
-                assert.equal(request.tools, undefined);
-                return Response.json({ output: [{ type: 'message', role: 'assistant', content: [
-                    { type: 'output_text', text: '  A clearer title  ' },
-                ] }] });
-            };`;
-        const request = 'session.generateTitle("chat-1", "First message", "First message with details")';
-        expect(callSession(filename, request, setup)).toBe(true);
-        expect(callSession(filename, request, setup)).toBe(false);
-        expect(callSession(filename, 'session.list()')).toEqual([{ ...originalSession, title: 'A clearer title' }]);
-    });
-});

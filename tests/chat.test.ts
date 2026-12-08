@@ -260,6 +260,23 @@ test('chat input preserves steer and aside modes', () => {
     expect(chatInput('旁注', 'aside')).toMatchObject({ kind: 'user-input', mode: 'aside', prompt: '旁注' });
 });
 
+test('chat input forwards attachments in send order with name and an octet-stream fallback', () => {
+    expect(
+        chatInput('看图', 'steer', [
+            { name: '截图.png', path: '/tmp/a.png', mime: 'image/png' },
+            { name: 'notes.bin', path: '/tmp/b.bin', mime: '' },
+        ]),
+    ).toMatchObject({
+        kind: 'user-input',
+        mode: 'steer',
+        prompt: '看图',
+        attachments: [
+            { index: 0, name: '截图.png', path: '/tmp/a.png', detail: '', mime: 'image/png' },
+            { index: 1, name: 'notes.bin', path: '/tmp/b.bin', detail: '', mime: 'application/octet-stream' },
+        ],
+    });
+});
+
 test('run waits for task completion and preserves the terminal status reported by the agent', async () => {
     const event = eventFactory();
     const chat = new ChatSession();

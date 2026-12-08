@@ -6,6 +6,7 @@ import { initReactI18next } from 'react-i18next';
 import { createHistoryState } from '../src/features/chat/model/history.ts';
 import { startChatRun } from '../src/features/chat/model/events.ts';
 import { ChatSession as AgentEventSession } from '../src/features/chat/model/session.ts';
+import { composeUserPrompt } from '../src/features/chat/model/user-prompt.ts';
 import { resources } from '../src/shared/lib/i18n/messages.ts';
 import { RenderFixtureSession as ChatSession, type FixtureContent as ChatContent, eventFactory, textPart } from './chat-fixture.ts';
 
@@ -15,7 +16,10 @@ await i18next.use(initReactI18next).init({ lng: 'zh', resources: {} });
 const { ChatWindow } = await import('../src/features/chat/ui/chat-window.tsx');
 const { ChatInput } = await import('../src/features/chat/ui/chat-input.tsx');
 const { PromptInput } = await import('../src/shared/ui/agents/prompt-input.tsx');
-const { ThinkingLevelLabel } = await import('../src/shared/ui/agents/thinking-level-label.tsx');
+const { ThinkingLevelLabel, thinkingLevelTextClass, thinkingLevelSliderClass } = await import(
+    '../src/shared/ui/agents/thinking-level-label.tsx'
+);
+const { AttachmentUpload } = await import('../src/shared/ui/motion/attachment-upload.tsx');
 
 test('standard thinking levels stay in Chinese in every app language', () => {
     const common = resources.en.translation.common as Record<string, string>;
@@ -25,20 +29,47 @@ test('standard thinking levels stay in Chinese in every app language', () => {
     expect(common.thinkingExtraHigh).toBe('极高');
 });
 
-test('max and ultra thinking levels use distinct gradient text without badges', () => {
+test('thinking levels use the requested accents without badges', () => {
     const markup = renderToStaticMarkup(
         <div>
+            <ThinkingLevelLabel level="none">None</ThinkingLevelLabel>
+            <ThinkingLevelLabel level="low">Low</ThinkingLevelLabel>
+            <ThinkingLevelLabel level="medium">Medium</ThinkingLevelLabel>
+            <ThinkingLevelLabel level="high">High</ThinkingLevelLabel>
+            <ThinkingLevelLabel level="xHigh">Extra high</ThinkingLevelLabel>
             <ThinkingLevelLabel level="max">Max</ThinkingLevelLabel>
             <ThinkingLevelLabel level="ultra">Ultra</ThinkingLevelLabel>
         </div>,
     );
-    expect(markup).toContain('data-thinking-level="max"');
-    expect(markup).toContain('from-[#d99000]');
+    expect(markup).toContain('data-thinking-level="none"');
+    expect(markup).toContain('text-[#737982]');
+    expect(markup).toContain('data-thinking-level="low"');
+    expect(markup).toContain('dark:text-[#bbc1ca]');
+    expect(markup).toContain('data-thinking-level="medium"');
+    expect(markup).toContain('data-thinking-level="high"');
+    expect(markup).toContain('data-thinking-level="xHigh"');
     expect(markup).toContain('data-thinking-level="ultra"');
-    expect(markup).toContain('from-[#505bff]');
+    expect(markup).toContain('data-thinking-level="max"');
+    expect(markup).toContain('text-[#339cff]');
+    expect(markup).toContain('tft-gold');
+    expect(markup).toContain('tft-red');
+    expect(markup).toContain('tft-diamond');
+    expect(markup).not.toContain('#fff');
     expect(markup).not.toContain('border-');
     expect(markup).not.toContain('bg-amber-500/10');
     expect(markup).not.toContain('Sparkles');
+    for (const level of ['none', 'low', 'medium'] as const) {
+        expect(thinkingLevelTextClass(level)).toBe('text-[#737982] dark:text-[#bbc1ca]');
+    }
+    expect(thinkingLevelTextClass('high')).toBe('text-[#339cff]');
+    expect(thinkingLevelTextClass('xHigh')).toBe('tft-gold');
+    expect(thinkingLevelTextClass('max')).toBe('tft-red');
+    expect(thinkingLevelTextClass('ultra')).toBe('tft-diamond');
+    expect(thinkingLevelSliderClass('none')).toBe('thinking-slider-neutral');
+    expect(thinkingLevelSliderClass('high')).toBe('thinking-slider-high');
+    expect(thinkingLevelSliderClass('xHigh')).toBe('thinking-slider-gold');
+    expect(thinkingLevelSliderClass('max')).toBe('thinking-slider-red');
+    expect(thinkingLevelSliderClass('ultra')).toBe('thinking-slider-ultra');
 });
 
 test('the composer meter prefers context tokens and falls back to the reported total', () => {
@@ -747,6 +778,63 @@ test('the composer shows a single model without opening a selector', () => {
     expect(markup).not.toContain('aria-haspopup="listbox"');
 });
 
+test('inline attachments form one horizontally scrollable row of compact cards', () => {
+    const markup = renderToStaticMarkup(
+        <AttachmentUpload
+            variant="inline"
+            value={[
+                { id: 'image', name: '截图.png', kind: 'image', previewUrl: 'blob:preview' },
+                { id: 'file', name: 'system.md', kind: 'file' },
+                { id: 'code', name: 'main.ts', kind: 'file' },
+            ]}
+        />,
+    );
+
+    expect(markup).toContain('overflow-x-auto');
+    expect(markup.match(/w-52/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(markup.match(/h-\[72px\]/g)?.length).toBeGreaterThanOrEqual(3);
+    // Common types get their own modern line icon from Catppuccin.
+    expect(markup).toContain('i-catppuccin-markdown');
+    expect(markup).toContain('i-catppuccin-typescript');
+    expect(markup).not.toContain('lucide-paperclip');
+});
+
+test('common file types map to their own file icon', () => {
+    const cases: [string, string][] = [
+        ['report.pdf', 'i-catppuccin-pdf'],
+        ['plan.docx', 'i-catppuccin-ms-word'],
+        ['notes.pages', 'i-catppuccin-text'],
+        ['data.xlsx', 'i-catppuccin-ms-excel'],
+        ['budget.numbers', 'i-catppuccin-ms-excel'],
+        ['deck.pptx', 'i-catppuccin-ms-powerpoint'],
+        ['talk.key', 'i-catppuccin-ms-powerpoint'],
+        ['README.md', 'i-catppuccin-markdown'],
+        ['notes.txt', 'i-catppuccin-text'],
+        ['config.yaml', 'i-catppuccin-yaml'],
+        ['app.ts', 'i-catppuccin-typescript'],
+        ['app.tsx', 'i-catppuccin-typescript-react'],
+        ['main.py', 'i-catppuccin-python'],
+        ['main.go', 'i-catppuccin-go'],
+        ['Main.java', 'i-catppuccin-java'],
+        ['index.html', 'i-catppuccin-html'],
+        ['style.css', 'i-catppuccin-css'],
+        ['data.json', 'i-catppuccin-json'],
+        ['query.sql', 'i-catppuccin-database'],
+        ['run.sh', 'i-catppuccin-bash'],
+        ['archive.zip', 'i-catppuccin-zip'],
+        ['Dockerfile', 'i-catppuccin-docker'],
+        ['package.json', 'i-catppuccin-npm'],
+        ['.gitignore', 'i-catppuccin-git'],
+        ['custom.xyz', 'i-catppuccin-file'],
+    ];
+    for (const [name, icon] of cases) {
+        const markup = renderToStaticMarkup(
+            <AttachmentUpload variant="inline" value={[{ id: name, name, kind: 'file' }]} />,
+        );
+        if (!markup.includes(icon)) throw new Error(`${name} should use ${icon}`);
+    }
+});
+
 function messageMarkup(html: string) {
     return html.match(/<article\b[\s\S]*?<\/article>/g)?.join('') ?? '';
 }
@@ -778,6 +866,107 @@ test('local text attachments render as filenames both live and after restoring h
     const restored = render(reopened);
     expect(restored).toContain(`data-navigation-label="${filename}"`);
     expect(messageMarkup(restored)).toContain(`title="${path}"`);
+});
+
+test('user bubbles and navigation show original skill references in live messages and history', () => {
+    const event = eventFactory();
+    const runId = 'skill-run';
+    const skillPath = '/tmp/chat skills/fixture-skill/SKILL.md';
+    const originalText = `## My request:\n[$fixture-skill](${skillPath})hi`;
+    const started = event({ type: 'run.started', runId, payload: null });
+    const received = event({
+        type: 'message.ended', runId,
+        payload: {
+            role: 'user',
+            messageId: 'user',
+            originalText,
+            content: [
+                textPart(`# Skills\n\n## 1. fixture-skill\n\n- Path: ${skillPath}\n\nFixture instructions\n\n---\n\n${originalText}`),
+                { kind: 'image', partIndex: 1, data: 'AA==', mimeType: 'image/png' },
+            ],
+        },
+    });
+    const pending = startChatRun(new AgentEventSession().getSnapshot(), runId, started.timestamp, { prompt: originalText });
+    const session = new AgentEventSession();
+    session.publish(pending);
+    session.receive(received);
+
+    for (const state of [pending, session.getSnapshot(), createHistoryState([started, received])]) {
+        const markup = renderToStaticMarkup(<ChatWindow state={state} />);
+        expect(markup).toContain('data-navigation-label="fixture-skillhi"');
+        expect(markup).toMatch(/data-slot="chat-skill-reference"[^>]*>.*?fixture-skill<\/span><\/span>hi/);
+        expect(markup).not.toContain(skillPath);
+        expect(markup).not.toContain('Fixture instructions');
+        expect(markup).not.toContain('# Skills');
+        expect(markup).not.toContain('## My request:');
+        if (state !== pending) expect(markup).toContain('src="data:image/png;base64,AA=="');
+    }
+});
+
+test('attachment-only messages use the same read-only list in pending, live and restored states', () => {
+    const event = eventFactory();
+    const runId = 'attachment-run';
+    const attachments = [
+        { name: 'report.pdf', path: '/tmp/report.pdf' },
+        { name: 'photo.PNG', path: '/tmp/photo.png' },
+        { name: 'notes.mp3', path: '/tmp/notes.mp3' },
+    ];
+    const prompt = composeUserPrompt('', attachments, false);
+    const started = event({ type: 'run.started', runId, payload: null });
+    const finished = event({
+        type: 'message.ended', runId,
+        payload: {
+            role: 'user', messageId: 'user', originalText: prompt,
+            content: [textPart(prompt), { kind: 'image', partIndex: 1, data: 'AA==', mimeType: 'image/png' }],
+        },
+    });
+    const pending = startChatRun(new AgentEventSession().getSnapshot(), runId, started.timestamp, { prompt });
+    const session = new AgentEventSession();
+    session.publish(pending);
+    session.receive(finished);
+    for (const state of [pending, session.getSnapshot(), createHistoryState([started, finished])]) {
+        const markup = renderToStaticMarkup(<ChatWindow state={state} />);
+        const message = messageMarkup(markup);
+        expect(markup).toContain('data-navigation-label="report.pdf 等 3 个附件"');
+        for (const { name } of attachments) expect(message).toContain(name);
+        expect(message).toContain('i-catppuccin-pdf');
+        expect(message).toContain('i-catppuccin-image');
+        expect(message).toContain('i-catppuccin-audio');
+        expect(message).not.toMatch(/<img|<input|<button|<a\b|# Files mentioned|## My request:|\/tmp\//);
+    }
+});
+
+test('user message attachments render above the message text', () => {
+    const event = eventFactory();
+    const runId = 'attachment-order-run';
+    const attachments = [{ name: 'report.pdf', path: '/tmp/report.pdf' }];
+    const prompt = composeUserPrompt('请查看这个附件', attachments, false);
+    const started = event({ type: 'run.started', runId, payload: null });
+    const finished = event({
+        type: 'message.ended',
+        runId,
+        payload: {
+            role: 'user',
+            messageId: 'user',
+            originalText: prompt,
+            content: [textPart(prompt)],
+        },
+    });
+    const markup = renderToStaticMarkup(<ChatWindow state={createHistoryState([started, finished])} />);
+    const message = messageMarkup(markup);
+    expect(message.indexOf('report.pdf')).toBeGreaterThan(-1);
+    expect(message.indexOf('请查看这个附件')).toBeGreaterThan(-1);
+    expect(message.indexOf('report.pdf')).toBeLessThan(message.indexOf('请查看这个附件'));
+});
+
+test('read-only attachment thumbnails have no action controls or fallback to href', () => {
+    const markup = renderToStaticMarkup(<AttachmentUpload variant="inline" readOnly value={[
+        { id: 'image', name: 'photo.png', kind: 'image', previewUrl: 'blob:thumbnail' },
+        { id: 'path', name: 'other.png', kind: 'image', href: '/tmp/other.png' },
+    ]} />);
+    expect(markup).toContain('src="blob:thumbnail"');
+    expect(markup).toContain('i-catppuccin-image');
+    expect(markup).not.toMatch(/<button|<input|\/tmp\/other\.png/);
 });
 
 test('completed intermediate text has no copy action while the agent continues using tools', () => {

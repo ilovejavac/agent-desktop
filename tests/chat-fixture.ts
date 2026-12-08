@@ -12,7 +12,7 @@ export const chatFixtureProfile: ModelProfile = {
     contextWindow: 450000,
     maxTokens: 128000,
     thinkingLevel: 'high',
-    cwd: process.cwd(),
+    cwd: typeof process === 'undefined' ? '/' : process.cwd(),
     apiKey: 'fixture-key',
 };
 
