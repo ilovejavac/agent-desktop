@@ -1,4 +1,5 @@
-import type { ChatRuntimeEvent, ChatRuntimeHistoryEvent } from '~/service/chat/chatRuntime.events.ts';
+import type { ChatRuntimeEvent, ChatRuntimeHistoryEvent, ChatRuntimeInputMode } from '~/service/chat/chatRuntime.events.ts';
+import type { ModelSelection } from '~/service/model/model.model.ts';
 import { desktop, events, observeThreadConnection } from '@/shared/lib/ipc.ts';
 import { createChatState, reduceChatEvent, startChatRun } from './events.ts';
 import { createHistoryState } from './history.ts';
@@ -21,9 +22,13 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
     let completedMessages = new Map<string, ChatRuntimeHistoryEvent>();
 
     const publish = () => {
-        const visible = request && !request.runId
-            ? startChatRun(state, `pending:${request.requestId}`, request.startedAt, { prompt: request.prompt, resumed: request.prompt === undefined })
-            : state;
+        const visible =
+            request && !request.runId
+                ? startChatRun(state, `pending:${request.requestId}`, request.startedAt, {
+                      prompt: request.prompt,
+                      resumed: request.prompt === undefined,
+                  })
+                : state;
         const canResume = hasResumeContext && !disconnected && !buffered && !request && isLatestRunResumable(visible);
         chat.publish({ ...visible, canResume });
     };
@@ -44,15 +49,18 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
 
     const refreshContent = (runId: string) => {
         const current = generation;
-        void desktop.chatRuntime.history(session).then((history) => {
-            if (current !== generation) return;
-            for (const event of history) {
-                if (event.runId === runId && event.type === 'message.ended') state = reduceChatEvent(state, event);
-            }
-            publish();
-        }).catch((error) => {
-            if (current === generation) onError(error);
-        });
+        void desktop.chatRuntime
+            .history(session)
+            .then((history) => {
+                if (current !== generation) return;
+                for (const event of history) {
+                    if (event.runId === runId && event.type === 'message.ended') state = reduceChatEvent(state, event);
+                }
+                publish();
+            })
+            .catch((error) => {
+                if (current === generation) onError(error);
+            });
     };
 
     const deliver = (event: ChatRuntimeEvent) => {
@@ -78,8 +86,11 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
             hasResumeContext = snapshot.hasResumeContext;
             seen = new Set(history.map(({ id }) => id));
             request = undefined;
-            completedMessages = new Map(snapshot.history.filter((event) => active && event.runId === active.runId && event.type === 'message.ended')
-                .map((event) => [event.id, event]));
+            completedMessages = new Map(
+                snapshot.history
+                    .filter((event) => active && event.runId === active.runId && event.type === 'message.ended')
+                    .map((event) => [event.id, event]),
+            );
             for (const event of active?.events ?? []) apply(event);
             for (const event of updates) deliver(event);
             buffered = undefined;
@@ -107,13 +118,32 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
         }
     });
 
-    const submit = async (prompt?: string) => {
+    const submit = async (prompt?: string, mode: ChatRuntimeInputMode = 'followup', selection?: ModelSelection) => {
         const current = generation;
         await ready;
-        if (disposed || disconnected || current !== generation || request || state.status === 'running') return false;
-        if (prompt === undefined && (!hasResumeContext || !isLatestRunResumable(state))) return false;
+        if (disposed || disconnected || current !== generation || (request && !request.runId)) return false;
+        if (prompt === undefined) {
+            if (request || state.status === 'running' || !hasResumeContext || !isLatestRunResumable(state)) return false;
+            const requestId = crypto.randomUUID();
+            const admission = desktop.chatRuntime.resume(session, selection);
+            request = { requestId, prompt, startedAt: Date.now(), admission };
+            publish();
+            try {
+                await admission;
+                return true;
+            } catch (error) {
+                if (current !== generation) return false;
+                if (request?.requestId === requestId) request = undefined;
+                publish();
+                throw error;
+            }
+        }
+        if (state.status === 'running' || request?.runId) {
+            await desktop.chatRuntime.send(session, prompt, mode, selection);
+            return true;
+        }
         const requestId = crypto.randomUUID();
-        const admission = prompt === undefined ? desktop.chatRuntime.resume(session) : desktop.chatRuntime.send(session, prompt);
+        const admission = desktop.chatRuntime.send(session, prompt, mode, selection);
         request = { requestId, prompt, startedAt: Date.now(), admission };
         publish();
         try {
@@ -131,8 +161,8 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
         get ready() {
             return ready;
         },
-        send: (prompt: string) => submit(prompt),
-        resume: () => submit(),
+        send: (prompt: string, mode?: ChatRuntimeInputMode, selection?: ModelSelection) => submit(prompt, mode, selection),
+        resume: (selection?: ModelSelection) => submit(undefined, undefined, selection),
         async stop() {
             const active = request;
             if (disposed || disconnected || (!active && state.status !== 'running')) return;

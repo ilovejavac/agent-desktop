@@ -1,7 +1,8 @@
-import type { AgentEvent, AgentEventDelivery } from '@centlu/agent-core';
+import type { AgentEventDelivery } from '@centlu/agent-core';
 
-export type ChatRuntimeHistoryEvent = AgentEvent & { resumed?: boolean };
+export type ChatRuntimeHistoryEvent = AgentEventDelivery & { resumed?: boolean };
 export type ChatRuntimeEvent = AgentEventDelivery & { resumed?: boolean };
+export type ChatRuntimeInputMode = 'steer' | 'aside' | 'followup';
 
 export interface ChatRuntimeRun {
     runId: string;

@@ -57,6 +57,13 @@ DEV_SERVER_PORT=1600 bun run dev:electron   # 桌面壳跟着一起换
 dev 下 electron 用单独的用户数据目录（`wali-client-dev`，见 `electron/main.ts` 的 `app.setPath`），
 所以开发窗口和打包后的应用可以同时开着，localStorage 里的调试配置也互不干扰。
 
+## AI 模型配置
+
+设置页的「AI 模型」管理多个模型配置和默认项。配置保存在 `app.getPath("userData")/wali.sqlite3`，
+首次启动时以 `service/chat/chat-options.ts` 作为默认值；聊天输入区只提交模型 ID 和思考强度，worker
+再从本机数据库读取协议、API 地址、Key、工作目录和 token 参数。API Key 不会通过模型选择接口返回，编辑时留空会保留已存 Key。
+配置修改在当前回复结束后的下一次提交生效。
+
 ## SQLite
 
 主进程使用 Electron 内置的 `node:sqlite`，Bun worker 使用 `bun:sqlite`。

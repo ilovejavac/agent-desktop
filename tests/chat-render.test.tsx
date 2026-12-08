@@ -15,16 +15,53 @@ await i18next.use(initReactI18next).init({ lng: 'zh', resources: {} });
 const { ChatWindow } = await import('../src/features/chat/ui/chat-window.tsx');
 const { ChatInput } = await import('../src/features/chat/ui/chat-input.tsx');
 const { PromptInput } = await import('../src/shared/ui/agents/prompt-input.tsx');
+const { ThinkingLevelLabel } = await import('../src/shared/ui/agents/thinking-level-label.tsx');
+
+test('standard thinking levels stay in Chinese in every app language', () => {
+    const common = resources.en.translation.common as Record<string, string>;
+    expect(common.thinkingLow).toBe('轻度');
+    expect(common.thinkingMedium).toBe('中');
+    expect(common.thinkingHigh).toBe('高');
+    expect(common.thinkingExtraHigh).toBe('极高');
+});
+
+test('max and ultra thinking levels use distinct gradient text without badges', () => {
+    const markup = renderToStaticMarkup(
+        <div>
+            <ThinkingLevelLabel level="max">Max</ThinkingLevelLabel>
+            <ThinkingLevelLabel level="ultra">Ultra</ThinkingLevelLabel>
+        </div>,
+    );
+    expect(markup).toContain('data-thinking-level="max"');
+    expect(markup).toContain('from-[#d99000]');
+    expect(markup).toContain('data-thinking-level="ultra"');
+    expect(markup).toContain('from-[#505bff]');
+    expect(markup).not.toContain('border-');
+    expect(markup).not.toContain('bg-amber-500/10');
+    expect(markup).not.toContain('Sparkles');
+});
 
 test('the composer meter prefers context tokens and falls back to the reported total', () => {
-    const { contextMeter } = resources['zh-CN'].translation.chat as Record<string, unknown>;
-    i18next.addResourceBundle('zh', 'translation', { chat: { contextMeter } });
-    const usage = { input: 182, output: 40, cacheRead: 8576, cacheWrite: 0, totalTokens: 8798, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const chatMessages = resources['zh-CN'].translation.chat as Record<string, unknown>;
+    i18next.addResourceBundle('zh', 'translation', { chat: chatMessages });
+    const usage = {
+        input: 182,
+        output: 40,
+        cacheRead: 8576,
+        cacheWrite: 0,
+        totalTokens: 8798,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const markup = renderToStaticMarkup(<ChatInput onSend={() => {}} usage={usage} contextWindow={450000} />);
     expect(markup).toContain('aria-label="当前上下文用量 8,798 / 450,000 token（2%）"');
     const compacted = renderToStaticMarkup(<ChatInput onSend={() => {}} usage={{ ...usage, contextTokens: 8172 }} contextWindow={25000} />);
     expect(compacted).toContain('aria-label="当前上下文用量 8,172 / 25,000 token（33%）"');
-    expect(renderToStaticMarkup(<ChatInput onSend={() => {}} contextWindow={450000} />)).not.toContain('当前上下文用量');
+    const withoutUsage = renderToStaticMarkup(<ChatInput onSend={() => {}} contextWindow={450000} />);
+    expect(withoutUsage).not.toContain('当前上下文用量');
+    expect(withoutUsage).toContain('— · 缓存 —');
+    expect(withoutUsage).toContain('--%');
+    expect(markup).toContain('8.8K · 缓存 98%');
+    expect(markup).toContain('98%');
 });
 
 test('a cancelled run without text shows the pause marker while failed runs show their error', () => {
@@ -63,9 +100,9 @@ test('tool completion updates the tool record without rendering its image payloa
     const session = new AgentEventSession();
     events.forEach(session.receive);
     const live = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
-    const restored = renderToStaticMarkup(<ChatWindow state={createHistoryState([
-        ...events, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
-    ])} />);
+    const restored = renderToStaticMarkup(
+        <ChatWindow state={createHistoryState([...events, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } })])} />,
+    );
 
     for (const markup of [live, restored]) {
         expect(markup).toContain('data-state="success"');
@@ -82,9 +119,19 @@ test('history without a run end keeps the execution record without inventing a d
     const turnId = 'unfinished-turn';
     const started = event({ type: 'run.started', runId, payload: null }, undefined, 1000);
     const turn = event({ type: 'turn.started', runId, payload: { turnId } }, turnId, 2000);
-    const thinking = event({ type: 'message.ended', runId, payload: {
-        role: 'assistant', messageId: 'thinking', content: [{ kind: 'thinking_summary', partIndex: 0, text: '尚未完成的思考' }],
-    } }, turnId, 3000);
+    const thinking = event(
+        {
+            type: 'message.ended',
+            runId,
+            payload: {
+                role: 'assistant',
+                messageId: 'thinking',
+                content: [{ kind: 'thinking_summary', partIndex: 0, text: '尚未完成的思考' }],
+            },
+        },
+        turnId,
+        3000,
+    );
     const history = createHistoryState([started, turn, thinking]);
     expect(history.runs[0]?.status).toBe('cancelled');
     expect(history.runs[0]?.endedAt).toBeUndefined();
@@ -104,18 +151,37 @@ test.each(['cancelled', 'failed'] as const)('shares one execution record when re
     const next = 'next';
     const firstRun = [
         event({ type: 'run.started', runId: stopped, payload: null }, undefined, 1_000),
-        event({ type: 'message.ended', runId: stopped, payload: { role: 'user', messageId: 'question', content: [textPart('用 Canvas 画呢')] } }),
+        event({
+            type: 'message.ended',
+            runId: stopped,
+            payload: { role: 'user', messageId: 'question', content: [textPart('用 Canvas 画呢')] },
+        }),
         event({ type: 'tool.call.ready', runId: stopped, payload: { messageId: 'work', toolCallId: 'inspect', toolName: 'inspect' } }),
-        event({ type: 'message.ended', runId: stopped, payload: { role: 'assistant', messageId: 'work', content: [
-            { kind: 'thinking_summary', partIndex: 0, text: '前一次思考' },
-            { kind: 'tool_call', partIndex: 1, toolCallId: 'inspect' },
-        ] } }),
+        event({
+            type: 'message.ended',
+            runId: stopped,
+            payload: {
+                role: 'assistant',
+                messageId: 'work',
+                content: [
+                    { kind: 'thinking_summary', partIndex: 0, text: '前一次思考' },
+                    { kind: 'tool_call', partIndex: 1, toolCallId: 'inspect' },
+                ],
+            },
+        }),
         event({ type: 'run.ended', runId: stopped, payload: { status } }, undefined, 419_000),
     ];
     const nextStart = { ...event({ type: 'run.started', runId: next, payload: null }, undefined, 500_000), resumed: true };
-    const thinking = event({ type: 'message.delta', runId: next, payload: {
-        messageId: 'answer', kind: 'thinking_summary', partIndex: 0, delta: '接着思考',
-    } });
+    const thinking = event({
+        type: 'message.delta',
+        runId: next,
+        payload: {
+            messageId: 'answer',
+            kind: 'thinking_summary',
+            partIndex: 0,
+            delta: '接着思考',
+        },
+    });
     const nextTool = [
         event({ type: 'tool.call.ready', runId: next, payload: { messageId: 'answer', toolCallId: 'render', toolName: 'render_canvas' } }),
         event({ type: 'tool.execution.started', runId: next, payload: { toolCallId: 'render', toolName: 'render_canvas' } }),
@@ -124,11 +190,19 @@ test.each(['cancelled', 'failed'] as const)('shares one execution record when re
         nextStart,
         ...nextTool,
         event({ type: 'tool.execution.ended', runId: next, payload: { toolCallId: 'render', status: 'succeeded' } }),
-        event({ type: 'message.ended', runId: next, payload: { role: 'assistant', messageId: 'answer', content: [
-            { kind: 'thinking_summary', partIndex: 0, text: '接着思考' },
-            { kind: 'tool_call', partIndex: 1, toolCallId: 'render' },
-            textPart('Canvas 已重绘', 2),
-        ] } }),
+        event({
+            type: 'message.ended',
+            runId: next,
+            payload: {
+                role: 'assistant',
+                messageId: 'answer',
+                content: [
+                    { kind: 'thinking_summary', partIndex: 0, text: '接着思考' },
+                    { kind: 'tool_call', partIndex: 1, toolCallId: 'render' },
+                    textPart('Canvas 已重绘', 2),
+                ],
+            },
+        }),
         event({ type: 'run.ended', runId: next, payload: { status: 'succeeded' } }, undefined, 539_000),
     ];
     const session = new AgentEventSession();
@@ -186,13 +260,23 @@ test.each([false, true])('new input gets a new exchange after a run without text
     const compaction = { compactionId: 'compact', trigger: 'automatic' } as const;
     const firstRun = [
         event({ type: 'run.started', runId: previous, payload: null }, undefined, 1_000),
-        event({ type: 'message.ended', runId: previous, payload: { role: 'user', messageId: 'question', content: [textPart('idworker')] } }),
-        event({ type: 'tool.call.ready', runId: previous, payload: { toolCallId: 'old-read', messageId: 'work', toolName: 'read_before' } }),
+        event({
+            type: 'message.ended',
+            runId: previous,
+            payload: { role: 'user', messageId: 'question', content: [textPart('idworker')] },
+        }),
+        event({
+            type: 'tool.call.ready',
+            runId: previous,
+            payload: { toolCallId: 'old-read', messageId: 'work', toolName: 'read_before' },
+        }),
         event({ type: 'tool.execution.ended', runId: previous, payload: { toolCallId: 'old-read', status: 'succeeded' } }),
-        ...(compacted ? [
-            event({ type: 'context.compaction.started', runId: previous, payload: compaction }),
-            event({ type: 'context.compaction.ended', runId: previous, payload: { ...compaction, status: 'succeeded' } }),
-        ] : []),
+        ...(compacted
+            ? [
+                  event({ type: 'context.compaction.started', runId: previous, payload: compaction }),
+                  event({ type: 'context.compaction.ended', runId: previous, payload: { ...compaction, status: 'succeeded' } }),
+              ]
+            : []),
         event({ type: 'run.ended', runId: previous, payload: { status: 'cancelled' } }, undefined, 6_000),
     ];
     const secondRun = [
@@ -208,7 +292,9 @@ test.each([false, true])('new input gets a new exchange after a run without text
     const beforeUserEvent = session.getSnapshot();
     secondRun.slice(1, -1).forEach(session.receive);
     for (const state of [pending, beforeUserEvent, session.getSnapshot(), createHistoryState([...firstRun, ...secondRun])]) {
-        const exchanges = renderToStaticMarkup(<ChatWindow state={state} />).split('data-slot="chat-exchange"').slice(1);
+        const exchanges = renderToStaticMarkup(<ChatWindow state={state} />)
+            .split('data-slot="chat-exchange"')
+            .slice(1);
         expect(exchanges).toHaveLength(2);
         const [prior, current] = exchanges;
         expect(prior).toMatch(/data-navigation-label="idworker"[\s\S]*?用时 5秒[\s\S]*?read_before/);
@@ -220,17 +306,91 @@ test.each([false, true])('new input gets a new exchange after a run without text
     }
 });
 
+test('each user input inside one run gets its own message block', () => {
+    const event = eventFactory();
+    const runId = 'run';
+    const firstTurn = 'first-turn';
+    const secondTurn = 'second-turn';
+    const session = new AgentEventSession();
+    const events = [
+        event({ type: 'run.started', runId, payload: null }),
+        event({ type: 'turn.started', runId, payload: { turnId: firstTurn } }, firstTurn),
+        event(
+            { type: 'message.ended', runId, payload: { role: 'user', messageId: 'question', content: [textPart('这是个什么项目')] } },
+            firstTurn,
+        ),
+        event(
+            {
+                type: 'message.ended',
+                runId,
+                payload: {
+                    role: 'assistant',
+                    messageId: 'answer',
+                    content: [{ kind: 'thinking_summary', partIndex: 0, text: '先检查模块' }, textPart('项目说明', 1)],
+                },
+            },
+            firstTurn,
+        ),
+        event({ type: 'turn.ended', runId, payload: { turnId: firstTurn, status: 'succeeded' } }, firstTurn),
+        event({ type: 'message.ended', runId, payload: { role: 'user', messageId: 'stop', content: [textPart('停止')] } }, secondTurn),
+        event({ type: 'turn.started', runId, payload: { turnId: secondTurn } }, secondTurn),
+        event(
+            {
+                type: 'message.ended',
+                runId,
+                payload: {
+                    role: 'assistant',
+                    messageId: 'stop-answer',
+                    content: [{ kind: 'thinking_summary', partIndex: 0, text: '确认停止' }, textPart('已经停止', 1)],
+                },
+            },
+            secondTurn,
+        ),
+    ];
+    events.forEach(session.receive);
+
+    const markup = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
+    const [exchange] = markup.split('data-slot="chat-exchange"').slice(1);
+    expect(exchange).toContain('data-navigation-label="这是个什么项目"');
+    expect(exchange).not.toContain('data-navigation-label="停止"');
+    expect(exchange).toContain('data-slot="chat-run-loading"');
+    const content = exchange.replace(/data-navigation-(?:label|description)="[^"]*"/g, '');
+    expect(content.indexOf('项目说明')).toBeLessThan(content.indexOf('停止'));
+    expect(content.indexOf('停止')).toBeLessThan(content.indexOf('已经停止'));
+    expect(content.match(/用时/g)).toHaveLength(1);
+
+    const history = createHistoryState([
+        ...events,
+        event({ type: 'turn.ended', runId, payload: { turnId: secondTurn, status: 'succeeded' } }, secondTurn),
+        event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+    ]);
+    const settled = renderToStaticMarkup(<ChatWindow state={history} />)
+        .split('data-slot="chat-exchange"')
+        .slice(1);
+    expect(settled).toHaveLength(1);
+    expect(settled[0]).toContain('data-navigation-label="这是个什么项目"');
+    const settledContent = settled[0].replace(/data-navigation-(?:label|description)="[^"]*"/g, '');
+    expect(settledContent.indexOf('项目说明')).toBeLessThan(settledContent.indexOf('停止'));
+    expect(settledContent.indexOf('停止')).toBeLessThan(settledContent.indexOf('已经停止'));
+    expect(settledContent.match(/用时/g)).toHaveLength(2);
+});
+
 test('consecutive resumed runs share pause history until an assistant answer closes the group', () => {
     const event = eventFactory();
     const history = ['first', 'second', 'third', 'answered', 'later'].flatMap((runId, index) => {
         const startedAt = index * 10_000;
-        const content = index < 3
-            ? [{ kind: 'thinking_summary' as const, partIndex: 0, text: `思考 ${runId}` }, textPart(' ', 1)]
-            : [textPart(`回答 ${runId}`)];
+        const content =
+            index < 3
+                ? [{ kind: 'thinking_summary' as const, partIndex: 0, text: `思考 ${runId}` }, textPart(' ', 1)]
+                : [textPart(`回答 ${runId}`)];
         return [
             { ...event({ type: 'run.started', runId, payload: null }, undefined, startedAt), resumed: index > 0 },
             event({ type: 'message.ended', runId, payload: { role: 'assistant', messageId: runId, content } }),
-            event({ type: 'run.ended', runId, payload: { status: index === 1 || index === 2 ? 'cancelled' : 'succeeded' } }, undefined, startedAt + 1_000),
+            event(
+                { type: 'run.ended', runId, payload: { status: index === 1 || index === 2 ? 'cancelled' : 'succeeded' } },
+                undefined,
+                startedAt + 1_000,
+            ),
         ];
     });
     const session = new AgentEventSession();
@@ -242,9 +402,12 @@ test('consecutive resumed runs share pause history until an assistant answer clo
         const [answered, later] = exchanges;
         expect(answered).toContain('用时 4秒');
         expect(answered).toContain('回答 answered');
-        const folded = answered.slice(answered.indexOf('aria-hidden="true"', answered.indexOf('aria-controls=')), answered.indexOf('data-slot="chat-final-answer"'));
+        const folded = answered.slice(
+            answered.indexOf('aria-hidden="true"', answered.indexOf('aria-controls=')),
+            answered.indexOf('data-slot="chat-final-answer"'),
+        );
         expect(folded.split('data-slot="chat-run-pause"')).toHaveLength(3);
-        expect(later).toContain('用时 1秒');
+        expect(later).not.toContain('用时 ');
         expect(later).toContain('回答 later');
         expect(later).not.toContain('data-slot="chat-run-pause"');
     }
@@ -261,15 +424,27 @@ test('history shows one compaction badge after the execution record even if the 
             event({ type: 'tool.call.ready', runId, payload: { toolCallId: 'read', messageId: 'work', toolName: 'read' } }),
             event({ type: 'tool.execution.ended', runId, payload: { toolCallId: 'read', status: 'succeeded' } }),
             event({ type: 'context.compaction.started', runId, payload: shake }),
-            event({ type: 'context.compaction.ended', runId, payload: {
-                ...shake, status: 'skipped', error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
-            } }),
+            event({
+                type: 'context.compaction.ended',
+                runId,
+                payload: {
+                    ...shake,
+                    status: 'skipped',
+                    error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
+                },
+            }),
             event({ type: 'context.compaction.started', runId, payload: full }),
-            ...(runId === 'third' ? [] : [
-                event({ type: 'context.compaction.ended', runId, payload: { ...full, status: 'succeeded' } }),
-                event({ type: 'message.ended', runId, payload: { role: 'assistant', messageId: 'answer', content: [textPart('完成')] } }),
-                event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
-            ]),
+            ...(runId === 'third'
+                ? []
+                : [
+                      event({ type: 'context.compaction.ended', runId, payload: { ...full, status: 'succeeded' } }),
+                      event({
+                          type: 'message.ended',
+                          runId,
+                          payload: { role: 'assistant', messageId: 'answer', content: [textPart('完成')] },
+                      }),
+                      event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
+                  ]),
         ];
     });
     const markup = renderToStaticMarkup(<ChatWindow state={createHistoryState(history)} />);
@@ -306,9 +481,16 @@ test.each(['failed', 'skipped'] as const)('automatic strategy fallbacks keep one
         const payload = { compactionId: strategy, trigger: 'automatic', strategy } as const;
         return [
             event({ type: 'context.compaction.started', runId, payload: { ...payload, reason: 'incomplete' } }),
-            event({ type: 'context.compaction.ended', runId, payload: {
-                ...payload, status, willRetry: false, error: { message: `${strategy}; trying the next preferred compaction method.` },
-            } }),
+            event({
+                type: 'context.compaction.ended',
+                runId,
+                payload: {
+                    ...payload,
+                    status,
+                    willRetry: false,
+                    error: { message: `${strategy}; trying the next preferred compaction method.` },
+                },
+            }),
         ];
     });
     const payload = { compactionId: 'full', trigger: 'automatic', strategy: 'context-full' } as const;
@@ -352,7 +534,11 @@ test.each(['automatic', 'manual'] as const)('a terminal skipped %s compaction sh
 
     const standalone = event({ type: 'context.compaction.ended', payload: { ...payload, compactionId: 'standalone', status: 'skipped' } });
     const ended = event({ type: 'run.ended', runId, payload: { status: 'succeeded' } });
-    for (const state of [session.getSnapshot(), createHistoryState([...history, started, skipped, ended]), createHistoryState([standalone])]) {
+    for (const state of [
+        session.getSnapshot(),
+        createHistoryState([...history, started, skipped, ended]),
+        createHistoryState([standalone]),
+    ]) {
         const markup = renderToStaticMarkup(<ChatWindow state={state} />);
         expect(markup.match(/data-slot="chat-compaction"/g)).toHaveLength(1);
         expect(markup).toContain('上下文压缩失败');
@@ -368,10 +554,16 @@ test.each(['succeeded', 'cancelled'] as const)('a skipped automatic fallback res
     const history = [
         event({ type: 'run.started', runId, payload: null }),
         event({ type: 'context.compaction.started', runId, payload: { ...payload, reason: 'overflow' } }),
-        event({ type: 'context.compaction.ended', runId, payload: {
-            ...payload, status: 'skipped', willRetry: false,
-            error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
-        } }),
+        event({
+            type: 'context.compaction.ended',
+            runId,
+            payload: {
+                ...payload,
+                status: 'skipped',
+                willRetry: false,
+                error: { message: 'Auto-shake found nothing eligible to drop; trying the next preferred compaction method.' },
+            },
+        }),
     ];
     history.forEach(session.receive);
     const render = () => renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
@@ -484,9 +676,16 @@ test('concurrent compactions finish independently and keep their run when the en
     session.receive(event({ type: 'context.compaction.started', runId, payload: second }));
     expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(2);
 
-    session.receive(event({ type: 'context.compaction.ended', payload: {
-        compactionId: first.compactionId, trigger: first.trigger, status: 'failed',
-    } }));
+    session.receive(
+        event({
+            type: 'context.compaction.ended',
+            payload: {
+                compactionId: first.compactionId,
+                trigger: first.trigger,
+                status: 'failed',
+            },
+        }),
+    );
     expect(render().match(/data-slot="chat-compaction-progress"/g)).toHaveLength(1);
     expect(render()).toContain('上下文压缩失败');
     expect(render()).not.toContain('context-full');
@@ -502,15 +701,19 @@ test('internal resume instructions are hidden during execution and in saved hist
     const runId = 'resume';
     const history = [
         event({ type: 'run.started', runId, payload: null }),
-        event({ type: 'message.ended', runId, payload: { messageId: 'directive', role: 'system', content: [textPart('<system-notice>Continue.</system-notice>')] } }),
+        event({
+            type: 'message.ended',
+            runId,
+            payload: { messageId: 'directive', role: 'system', content: [textPart('<system-notice>Continue.</system-notice>')] },
+        }),
         event({ type: 'message.ended', runId, payload: { messageId: 'answer', role: 'assistant', content: [textPart('继续处理任务')] } }),
     ];
     const session = new AgentEventSession();
     history.forEach(session.receive);
     const live = renderToStaticMarkup(<ChatWindow state={session.getSnapshot()} />);
-    const saved = renderToStaticMarkup(<ChatWindow state={createHistoryState([
-        ...history, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } }),
-    ])} />);
+    const saved = renderToStaticMarkup(
+        <ChatWindow state={createHistoryState([...history, event({ type: 'run.ended', runId, payload: { status: 'succeeded' } })])} />,
+    );
 
     for (const html of [live, saved]) {
         expect(html).toContain('继续处理任务');
@@ -535,6 +738,13 @@ test('the composer switches its primary control between send, resume and stop', 
     const running = renderToStaticMarkup(<PromptInput resumeAction={resumeAction} loading onStop={() => {}} />);
     expect(running).toContain('aria-label="beui.promptInput.stop"');
     expect(running).toContain('lucide-square');
+});
+
+test('the composer shows a single model without opening a selector', () => {
+    const markup = renderToStaticMarkup(<PromptInput models={[{ value: 'gpt-5.2', label: 'GPT-5.2' }]} model="gpt-5.2" />);
+
+    expect(markup).toContain('GPT-5.2');
+    expect(markup).not.toContain('aria-haspopup="listbox"');
 });
 
 function messageMarkup(html: string) {
@@ -916,7 +1126,7 @@ test('a streaming tool group keeps live output and failure status available in i
     expect(settled.slice(settled.indexOf('data-slot="chat-tool-group"')).match(/<button\b[^>]*>/)?.[0]).toContain('aria-expanded="false"');
 });
 
-test('shows text-only agent progress before the first delta and elapsed time on completion', () => {
+test('shows text-only agent progress before the first delta without inventing execution time', () => {
     let now = 1_000;
     const chat = new ChatSession(() => now);
     const render = () => renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
@@ -948,7 +1158,7 @@ test('shows text-only agent progress before the first delta and elapsed time on 
     now = 8_000;
     chat.receive({ type: 'agent_settled' });
     expect(render()).not.toContain('data-slot="chat-run-loading"');
-    expect(render()).toContain('用时 7秒');
+    expect(render()).not.toContain('用时 ');
 
     now = 20_000;
     chat.receive({ type: 'agent_start' });
@@ -958,8 +1168,7 @@ test('shows text-only agent progress before the first delta and elapsed time on 
     now = 143_000;
     chat.receive({ type: 'done' });
     const complete = render();
-    expect(complete).toContain('用时 7秒');
-    expect(complete).toContain('用时 2分 3秒');
+    expect(complete).not.toContain('用时 ');
     expect(complete).not.toContain('data-slot="chat-run-loading"');
 });
 
@@ -976,6 +1185,7 @@ test('formats completed duration at minute and hour boundaries', () => {
         const chat = new ChatSession(() => now);
         chat.receive({ type: 'agent_start' });
         chat.receive({ type: 'turn_start' });
+        chat.receive({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '思考' }] } });
         chat.receive({ type: 'message_end', message: { role: 'assistant', content: '长任务' } });
         now = seconds * 1000;
         chat.receive({ type: 'done' });
@@ -1076,7 +1286,10 @@ test('thinking stays visible while streaming and collapses when its message ends
         type: 'message_update',
         assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '，刚完成的思考内容' },
     });
-    chat.receive({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '正在思考，刚完成的思考内容' }] } });
+    chat.receive({
+        type: 'message_end',
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: '正在思考，刚完成的思考内容' }] },
+    });
     chat.receive({ type: 'tool_execution_start', toolCallId: 'next-tool', toolName: 'read_file' });
     const html = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
     const thinking = html.match(/<div data-state="(?:open|closed)" data-content="text"[\s\S]*?<\/button>/)?.[0];
@@ -1218,7 +1431,7 @@ test.each([false, true])('a final turn without text never promotes an earlier an
     chat.receive({ type: 'message_end', message: { role: 'assistant', content: '下次运行的结果' } });
     chat.receive({ type: 'done' });
     const next = renderToStaticMarkup(<ChatWindow state={chat.getSnapshot()} />);
-    expect(next.match(/用时 0秒/g)).toHaveLength(2);
+    expect(next.match(/用时 0秒/g)).toHaveLength(1);
 });
 
 test('cancellation folds earlier turns and keeps the final partial answer visible', () => {

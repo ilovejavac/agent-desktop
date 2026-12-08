@@ -1,19 +1,26 @@
-import type { AgentOptions, UserInput } from '@centlu/agent-core';
+import type { AgentOptions, TurnCredentials, UserInput } from '@centlu/agent-core';
+import type { ModelProfile, ThinkingLevel } from '../model/model.model.ts';
+import type { ChatRuntimeInputMode } from './chatRuntime.events.ts';
 
-export const chatOptions: AgentOptions = {
-    cwd: "/Users/lucheng/project/dev/common-lib",
-    setting: {
-        revision: 1,
-        model: 'deepseek-flash',
-        apiKey: 'sk-c9240bd82fea4710afb0a0c763a787f3',
-        baseurl: 'https://api.deepseek.com',
-        maxTokens: 17000,
-        contextWindow: 25000,
-        thinkingLevel: 'max',
-        protocol: 'openai-responses',
-    },
-};
+export function createChatOptions(profile: ModelProfile, thinkingLevel: ThinkingLevel = profile.thinkingLevel): AgentOptions {
+    return {
+        cwd: profile.cwd,
+        setting: {
+            revision: 1,
+            baseurl: profile.baseurl || undefined,
+            protocol: profile.protocol,
+            model: profile.model,
+            contextWindow: profile.contextWindow,
+            maxTokens: profile.maxTokens,
+            thinkingLevel,
+        },
+    };
+}
 
-export function chatInput(prompt: string): UserInput {
-    return { kind: 'user-input', mode: 'followup', prompt, skills: [], attachments: [], mentions: [] };
+export function createChatCredentials(profile: ModelProfile): TurnCredentials {
+    return { apiKey: profile.apiKey };
+}
+
+export function chatInput(prompt: string, mode: ChatRuntimeInputMode = 'steer'): UserInput {
+    return { kind: 'user-input', mode, prompt, attachments: [], mentions: [] };
 }

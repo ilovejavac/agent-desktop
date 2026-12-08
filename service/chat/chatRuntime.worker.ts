@@ -1,37 +1,46 @@
-import { createFileBasedHistoryAppendLoader, createManager, createMemoryAgentLife, createMemoryPendingStore, type AgentEvent, type AgentEventListener } from '@centlu/agent-core';
+import { type AgentEvent, type AgentEventListener, createManagerBuilder } from '@centlu/agent-core';
 import { emit } from '~/electron/service.ts';
 import { sessionStorageDirectory, validateSessionId } from '../session/session-paths.ts';
 import { ensureSession, getSession } from '../session/session.sqlite.ts';
-import { chatInput, chatOptions } from './chat-options.ts';
-import type { ChatRuntimeActivity, ChatRuntimeEvent, ChatRuntimeHistoryEvent, ChatRuntimeRun, ChatRuntimeSnapshot } from './chatRuntime.events.ts';
+import { createChatCredentials, createChatOptions, chatInput } from './chat-options.ts';
+import { ensureModelStorage, getModelProfile, getModelSelection } from '../model/model.sqlite.ts';
+import { isThinkingLevel, type ModelSelection } from '../model/model.model.ts';
+import type {
+    ChatRuntimeActivity,
+    ChatRuntimeHistoryEvent,
+    ChatRuntimeInputMode,
+    ChatRuntimeRun,
+    ChatRuntimeSnapshot,
+} from './chatRuntime.events.ts';
 
 const activeRuns = new Map<string, ChatRuntimeRun>();
-const latestRuns = new Map<string, { id: string; hasText: boolean }>();
-const pendingResumes = new Map<string, { previousRunId: string }>();
-const resumeStarts = new Map<string, 'history' | 'live'>();
-const pending = createMemoryPendingStore();
-const historyStore = createFileBasedHistoryAppendLoader(sessionStorageDirectory());
-const manager = createManager({
-    ...pending,
-    ...historyStore,
-    append_history_to_store(sessionId, event) {
-        return historyStore.append_history_to_store(sessionId, withResumeOrigin(event, 'history'));
-    },
-}, createMemoryAgentLife());
+const sessionSelections = new Map<string, string>();
+const pendingSubmissions = new Set<string>();
 let activityRevision = 0;
+const manager = createManagerBuilder(sessionStorageDirectory())
+    .prompt({
+        append: { path: '/Users/lucheng/project/monorepo/wali/wali-client/service/chat/system.md' },
+    })
+    .build();
 
-function withResumeOrigin<Event extends ChatRuntimeEvent>(event: Event, channel: 'history' | 'live'): Event {
-    if (event.type !== 'run.started') return event;
-    const firstChannel = resumeStarts.get(event.id);
-    if (firstChannel) {
-        if (firstChannel !== channel) resumeStarts.delete(event.id);
-    } else {
-        const request = pendingResumes.get(event.sessionId);
-        if (!request || request.previousRunId === event.runId) return event;
-        pendingResumes.delete(event.sessionId);
-        resumeStarts.set(event.id, channel);
-    }
-    return { ...event, resumed: true };
+function runtimeConfig(selection?: ModelSelection) {
+    ensureModelStorage();
+    const selected = selection ?? getModelSelection();
+    if (!selected) throw new Error('MODEL_NOT_CONFIGURED');
+    if (!isThinkingLevel(selected.thinkingLevel)) throw new Error('INVALID_MODEL_SELECTION');
+    const profile = getModelProfile(selected.modelId);
+    if (!profile) throw new Error('MODEL_NOT_FOUND');
+    return {
+        selection: selected,
+        options: createChatOptions(profile, selected.thinkingLevel),
+        credentials: createChatCredentials(profile),
+        contextWindow: profile.contextWindow,
+        signature: JSON.stringify({ ...profile, thinkingLevel: selected.thinkingLevel }),
+    };
+}
+
+async function loadHistory(sessionId: string): Promise<ChatRuntimeHistoryEvent[]> {
+    return getSession(sessionId) ? manager.loadHistory(sessionId) : [];
 }
 
 async function readActivity(): Promise<ChatRuntimeActivity> {
@@ -53,67 +62,50 @@ function hasSavedUserInput(history: AgentEvent[]): boolean {
     return history.some((event) => event.type === 'message.ended' && event.payload.role === 'user' && !!event.payload.content?.length);
 }
 
-function resumableRunId(sessionId: string, history: AgentEvent[]): string | undefined {
-    const started = history.findLast((event) => event.type === 'run.started');
-    if (!started || activeRuns.has(sessionId) || !hasSavedUserInput(history)) return;
-
-    const ended = history.findLast((event): event is Extract<AgentEvent, { type: 'run.ended' }> =>
-        event.type === 'run.ended' && event.runId === started.runId);
-    const latest = latestRuns.get(sessionId);
-    if (latest && (latest.id !== started.runId || latest.hasText || !ended)) return;
-    if (ended?.payload.status === 'succeeded') return;
-
-    const hasText = history.some((event) => event.runId === started.runId && event.type === 'message.ended' &&
-        event.payload.role === 'assistant' && event.payload.content?.some((part) => part.kind === 'text' && part.text.trim()));
-    if (!hasText) return started.runId;
-}
-
 const listener: AgentEventListener = {
     async onEvent(delivery) {
-        const event = withResumeOrigin(delivery, 'live');
-        const { sessionId, runId } = event;
+        const { sessionId, runId } = delivery;
         const active = activeRuns.get(sessionId);
-        if (event.type === 'run.started') {
-            latestRuns.set(sessionId, { id: event.runId, hasText: false });
-            activeRuns.set(sessionId, { runId: event.runId, events: [event] });
+        if (delivery.type === 'run.started') {
+            pendingSubmissions.delete(sessionId);
+            activeRuns.set(sessionId, { runId: delivery.runId, events: [delivery] });
             publishActivity();
         } else if (active && active.runId === runId) {
-            if (event.type === 'run.ended') {
+            if (delivery.type === 'run.ended') {
                 activeRuns.delete(sessionId);
                 publishActivity();
             } else {
-                active.events.push(event);
-                if (event.type === 'message.delta' && event.payload.kind === 'text' && event.payload.delta.trim()) {
-                    latestRuns.get(sessionId)!.hasText = true;
-                }
+                active.events.push(delivery);
             }
         }
-        await emit.chatRuntime.event(event);
+        await emit.chatRuntime.event(delivery);
     },
 };
 
-async function submit(sessionId: string, prompt?: string): Promise<void> {
-    let resumeRequest: { previousRunId: string } | undefined;
-    if (prompt !== undefined) {
-        ensureSession(sessionId, prompt.trim().slice(0, 30));
-        pendingResumes.delete(sessionId);
-    } else {
-        const previousRunId = getSession(sessionId) && resumableRunId(sessionId, await historyStore.load_history_from_store(sessionId));
-        if (!previousRunId || pendingResumes.has(sessionId)) throw new Error('SESSION_NOT_RESUMABLE');
-        resumeRequest = { previousRunId };
-        pendingResumes.set(sessionId, resumeRequest);
-    }
+async function submit(sessionId: string, prompt?: string, mode: ChatRuntimeInputMode = 'steer', selection?: ModelSelection): Promise<void> {
+    if (prompt !== undefined) ensureSession(sessionId, prompt.trim().slice(0, 30));
 
+    const config = runtimeConfig(selection);
+    const signature = config.signature;
+    const previousSignature = sessionSelections.get(sessionId);
+    if (previousSignature && previousSignature !== signature) {
+        if (activeRuns.has(sessionId) || pendingSubmissions.has(sessionId)) {
+            throw new Error('请等待当前回复结束后再切换模型或思考强度');
+        }
+        await manager.close(sessionId);
+    }
+    sessionSelections.set(sessionId, signature);
     manager.bindListener(sessionId, listener);
+    pendingSubmissions.add(sessionId);
     try {
         await manager.submit({
             session: sessionId,
-            options: chatOptions,
-            operation: prompt === undefined ? { kind: 'user-resume' } : chatInput(prompt),
+            options: config.options,
+            credentials: config.credentials,
+            operation: prompt === undefined ? { kind: 'user-resume' } : chatInput(prompt, mode),
         });
     } catch (error) {
-        if (resumeRequest && pendingResumes.get(sessionId) === resumeRequest) pendingResumes.delete(sessionId);
-        await pending.recall_pending_messages(sessionId);
+        pendingSubmissions.delete(sessionId);
         throw error;
     }
 }
@@ -123,34 +115,41 @@ export default {
 
     async history(sessionId: string): Promise<ChatRuntimeHistoryEvent[]> {
         validateSessionId(sessionId);
-        return getSession(sessionId) ? historyStore.load_history_from_store(sessionId) : [];
+        return loadHistory(sessionId);
     },
 
     async snapshot(sessionId: string): Promise<ChatRuntimeSnapshot> {
         validateSessionId(sessionId);
         for (;;) {
             const active = activeRuns.get(sessionId);
-            const history = getSession(sessionId) ? await historyStore.load_history_from_store(sessionId) : [];
+            const history = await loadHistory(sessionId);
             if (active !== activeRuns.get(sessionId)) continue;
-            const snapshot = { history, hasResumeContext: hasSavedUserInput(history), contextWindow: chatOptions.setting.contextWindow };
+            const snapshot = { history, hasResumeContext: hasSavedUserInput(history), contextWindow: runtimeConfig().contextWindow };
             if (!active) return snapshot;
             return { ...snapshot, run: { runId: active.runId, events: [...active.events] } };
         }
     },
 
-    async send(sessionId: string, prompt: string): Promise<void> {
+    async send(sessionId: string, prompt: string, mode: ChatRuntimeInputMode = 'steer', selection?: ModelSelection): Promise<void> {
         validateSessionId(sessionId);
         if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('INVALID_PROMPT');
-        return submit(sessionId, prompt);
+        if (mode !== 'steer' && mode !== 'aside' && mode !== 'followup') throw new Error('INVALID_INPUT_MODE');
+        return submit(sessionId, prompt, mode, selection);
     },
 
-    async resume(sessionId: string): Promise<void> {
+    async resume(sessionId: string, selection?: ModelSelection): Promise<void> {
         validateSessionId(sessionId);
-        return submit(sessionId);
+        return submit(sessionId, undefined, 'steer', selection);
     },
 
     async abort(sessionId: string): Promise<void> {
         validateSessionId(sessionId);
-        await manager.submit({ session: sessionId, options: chatOptions, operation: { kind: 'user-interrupt' } });
+        const config = runtimeConfig();
+        await manager.submit({
+            session: sessionId,
+            options: config.options,
+            credentials: config.credentials,
+            operation: { kind: 'user-interrupt' },
+        });
     },
 };

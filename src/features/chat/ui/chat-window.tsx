@@ -43,7 +43,9 @@ function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; sh
     if (block.type === 'thinking') return <ChatThinkingBlock block={block} />;
     if (block.type === 'image') {
         if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(block.mimeType)) return null;
-        return <img alt={messageImageLabel} className="max-h-96 max-w-full rounded-md" src={`data:${block.mimeType};base64,${block.data}`} />;
+        return (
+            <img alt={messageImageLabel} className="max-h-96 max-w-full rounded-md" src={`data:${block.mimeType};base64,${block.data}`} />
+        );
     }
     if (block.type === 'tool') {
         const running = block.status === 'pending' || block.status === 'running';
@@ -113,7 +115,11 @@ function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMes
                     <MessageBubble variant="soft">
                         <MessageBubbleContent>
                             <ChatUserContent message={message} />
-                            {message.blocks.filter((block) => block.type === 'image').map((block) => <ChatContentBlock key={block.index} block={block} />)}
+                            {message.blocks
+                                .filter((block) => block.type === 'image')
+                                .map((block) => (
+                                    <ChatContentBlock key={block.index} block={block} />
+                                ))}
                         </MessageBubbleContent>
                     </MessageBubble>
                 ) : (
@@ -132,7 +138,11 @@ function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMes
                                     );
                             }
                             return (
-                                <ChatContentBlock key={block.type === 'tool' ? block.toolCallId : `${block.index}:${block.type}`} block={block} showActions={block === actionBlock} />
+                                <ChatContentBlock
+                                    key={block.type === 'tool' ? block.toolCallId : `${block.index}:${block.type}`}
+                                    block={block}
+                                    showActions={block === actionBlock}
+                                />
                             );
                         })}
                         {message.error && (
@@ -180,8 +190,14 @@ function ChatActivityText({ activity, className = '' }: { activity?: ChatActivit
 
 function ChatRunLoading({ activity }: { activity?: ChatActivity }) {
     return (
-        <div data-slot="chat-run-loading" title={activity?.phase === 'retrying' ? `${activity.error} · ${activity.delayMs} ms` : undefined} className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
-            <span role="status" aria-label={activityLabel(activity)} className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+        <div
+            data-slot="chat-run-loading"
+            title={activity?.phase === 'retrying' ? `${activity.error} · ${activity.delayMs} ms` : undefined}
+            className="sticky top-0 z-10 w-full shrink-0 bg-background py-1">
+            <span
+                role="status"
+                aria-label={activityLabel(activity)}
+                className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                 <span data-slot="chat-activity-text" className="font-medium">
                     <ChatActivityText activity={activity} />
                 </span>
@@ -190,7 +206,16 @@ function ChatRunLoading({ activity }: { activity?: ChatActivity }) {
     );
 }
 
-type ChatRunRecord = { run: ChatRun; messages: ChatMessage[] };
+type ChatRunRecord = {
+    key: string;
+    run: ChatRun;
+    messages: ChatMessage[];
+    isLastSegment: boolean;
+    startedAt: number;
+    endedAt?: number;
+    segmentStart?: number;
+    segmentEnd?: number;
+};
 type ChatExchange = [ChatRunRecord, ...ChatRunRecord[]];
 
 function runPauseLabel({ run, messages }: ChatRunRecord): string | undefined {
@@ -206,7 +231,7 @@ function splitRunContent(exchange: ChatExchange, compactions: Map<string, ChatCo
     for (const segment of exchange) {
         const records = compactions.get(segment.run.id) ?? [];
         const messagesBySection = Array.from({ length: records.length + 1 }, (): ChatMessage[] => []);
-        const sectionAt = (seq?: number) => seq === undefined ? 0 : records.findLastIndex((record) => record.seq < seq) + 1;
+        const sectionAt = (seq?: number) => (seq === undefined ? 0 : records.findLastIndex((record) => record.seq < seq) + 1);
         for (const message of segment.messages) {
             if (message.role !== 'assistant') continue;
             if (!records.length) {
@@ -235,15 +260,28 @@ function splitRunContent(exchange: ChatExchange, compactions: Map<string, ChatCo
     return sections;
 }
 
-function ChatRunContent({ exchange, durationMs, compactions, activeRunId }: {
+function ChatRunContent({
+    exchange,
+    durationMs,
+    compactions,
+    activeRunId,
+    showPause = true,
+    settledOverride,
+    segmentStart,
+    segmentEnd,
+}: {
     exchange: ChatExchange;
     durationMs?: number;
     compactions: Map<string, ChatCompactionRecord[]>;
     activeRunId?: string;
+    showPause?: boolean;
+    settledOverride?: boolean;
+    segmentStart?: number;
+    segmentEnd?: number;
 }) {
     const last = exchange[exchange.length - 1];
     const { run, messages } = last;
-    const settled = run.status === 'complete' || run.status === 'cancelled';
+    const settled = settledOverride ?? (run.status === 'complete' || run.status === 'cancelled');
     const [openRunId, setOpenRunId] = useState<string>();
     // Reopening a completed record resets nested disclosures to collapsed.
     const [reviewing, setReviewing] = useState(settled);
@@ -255,25 +293,46 @@ function ChatRunContent({ exchange, durationMs, compactions, activeRunId }: {
     const isFinalTurn = (message: ChatMessage) => message.turn === finalTurn;
     // Keep the same disclosure and message instances across completion so old
     // collapsed groups do not remount and flash open when the run settles.
-    const sections = splitRunContent(exchange, compactions).map(({ after, runs }) => ({
+    const scopedCompactions = new Map(compactions);
+    const runCompactions = compactions.get(run.id);
+    if (runCompactions && (segmentStart !== undefined || segmentEnd !== undefined)) {
+        scopedCompactions.set(
+            run.id,
+            runCompactions.filter(
+                ({ seq }) => (segmentStart === undefined || seq >= segmentStart) && (segmentEnd === undefined || seq < segmentEnd),
+            ),
+        );
+    }
+    const sections = splitRunContent(exchange, scopedCompactions).map(({ after, runs }) => ({
         after,
         history: runs.map(({ id, messages: full, pause }) => {
-            const visible = settled && id === run.id
-                ? full.map((message) => ({
-                    ...message,
-                    blocks: message.blocks.filter((block) => !isFinalTurn(message) || (block.type !== 'text' && block.type !== 'image')),
-                }))
-                : full;
+            const visible =
+                settled && id === run.id
+                    ? full.map((message) => ({
+                          ...message,
+                          blocks: message.blocks.filter(
+                              (block) => !isFinalTurn(message) || (block.type !== 'text' && block.type !== 'image'),
+                          ),
+                      }))
+                    : full;
             return { id, full, visible, pause };
         }),
     }));
-    const historyIds = sections.flatMap(({ history }, index) => history.some(({ visible, pause }) =>
-        pause || visible.some((message) => message.blocks.length || message.error)) ? [`${contentId}-${index}`] : []);
+    const historyIds = sections.flatMap(({ history }, index) =>
+        history.some(({ visible, pause }) => pause || visible.some((message) => message.blocks.length || message.error))
+            ? [`${contentId}-${index}`]
+            : [],
+    );
     const hasHistory = historyIds.length > 0;
     const currentPause = runPauseLabel(last);
-    const actionBlock = run.status === 'complete' ? assistants.findLast((message) =>
-        isFinalTurn(message) && message.blocks.some((block) => block.type === 'text' || block.type === 'image'))?.blocks.findLast((block) =>
-        block.type === 'text' || block.type === 'image') : undefined;
+    const actionBlock =
+        run.status === 'complete'
+            ? assistants
+                  .findLast(
+                      (message) => isFinalTurn(message) && message.blocks.some((block) => block.type === 'text' || block.type === 'image'),
+                  )
+                  ?.blocks.findLast((block) => block.type === 'text' || block.type === 'image')
+            : undefined;
     const seconds = durationMs === undefined ? undefined : Math.floor(durationMs / 1000);
     const duration =
         seconds === undefined
@@ -306,19 +365,33 @@ function ChatRunContent({ exchange, durationMs, compactions, activeRunId }: {
                 {settled && !hasHistory && durationLabel && <p className="text-sm leading-6 text-muted-foreground">{durationLabel}</p>}
                 {sections.map(({ after, history }, index) => {
                     const sectionId = `${contentId}-${index}`;
-                    const answers = settled ? (history.find(({ id }) => id === run.id)?.full ?? [])
-                        .filter(isFinalTurn)
-                        .map((message) => ({ ...message, blocks: message.blocks.filter((block) => block.type === 'text' || block.type === 'image') }))
-                        .filter((message) => message.blocks.length) : [];
+                    const answers = settled
+                        ? (history.find(({ id }) => id === run.id)?.full ?? [])
+                              .filter(isFinalTurn)
+                              .map((message) => ({
+                                  ...message,
+                                  blocks: message.blocks.filter((block) => block.type === 'text' || block.type === 'image'),
+                              }))
+                              .filter((message) => message.blocks.length)
+                        : [];
                     return (
                         <Fragment key={after ? `compaction:${after.id}` : 'start'}>
                             {after && <ChatCompactionMarker event={after.event} activeRunId={activeRunId} />}
                             {historyIds.includes(sectionId) && (
-                                <AgentDisclosure id={sectionId} role="region" aria-labelledby={settled ? triggerId : undefined} open={expanded} animateHeight>
+                                <AgentDisclosure
+                                    id={sectionId}
+                                    role="region"
+                                    aria-labelledby={settled ? triggerId : undefined}
+                                    open={expanded}
+                                    animateHeight>
                                     <MessageGroup spacing="compact" className="gap-1 py-1">
                                         {history.map(({ id, full, visible, pause }) => (
                                             <Fragment key={id}>
-                                                <ChatAssistantMessages key={reviewing ? 'review' : 'live'} messages={visible} toolGroups={groupConsecutiveTools(full)} />
+                                                <ChatAssistantMessages
+                                                    key={reviewing ? 'review' : 'live'}
+                                                    messages={visible}
+                                                    toolGroups={groupConsecutiveTools(full)}
+                                                />
                                                 {pause && <ChatStatusMarker label={pause} kind="pause" tone="neutral" />}
                                             </Fragment>
                                         ))}
@@ -327,14 +400,16 @@ function ChatRunContent({ exchange, durationMs, compactions, activeRunId }: {
                             )}
                             {answers.length > 0 && (
                                 <div data-slot="chat-final-answer" className="w-full space-y-4">
-                                    {answers.map((message) => <ChatMessageRow key={message.id} message={message} actionBlock={actionBlock} />)}
+                                    {answers.map((message) => (
+                                        <ChatMessageRow key={message.id} message={message} actionBlock={actionBlock} />
+                                    ))}
                                 </div>
                             )}
                         </Fragment>
                     );
                 })}
             </div>
-            {currentPause && <ChatStatusMarker label={currentPause} kind="pause" tone="neutral" announce />}
+            {showPause && currentPause && <ChatStatusMarker label={currentPause} kind="pause" tone="neutral" announce />}
         </>
     );
 }
@@ -346,7 +421,13 @@ const compactionLabels = {
     unknown: '上下文压缩结果未知',
 };
 
-function ChatStatusMarker({ label, tone, kind = 'compaction', announce = false, activity }: {
+function ChatStatusMarker({
+    label,
+    tone,
+    kind = 'compaction',
+    announce = false,
+    activity,
+}: {
     label: string;
     tone: AnimatedBadgeStatus;
     kind?: 'compaction' | 'pause';
@@ -354,9 +435,12 @@ function ChatStatusMarker({ label, tone, kind = 'compaction', announce = false, 
     activity?: ChatActivity;
 }) {
     const Icon = kind === 'pause' ? Pause : Minimize2;
-    const icon = tone === 'loading'
-        ? <LoaderCircle className="size-3 motion-safe:animate-spin" />
-        : tone === 'neutral' ? <Icon className="size-3" /> : undefined;
+    const icon =
+        tone === 'loading' ? (
+            <LoaderCircle className="size-3 motion-safe:animate-spin" />
+        ) : tone === 'neutral' ? (
+            <Icon className="size-3" />
+        ) : undefined;
     return (
         <div data-slot={kind === 'pause' ? 'chat-run-pause' : 'chat-compaction'} className="flex w-full min-w-0 items-center gap-2 py-1">
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
@@ -372,7 +456,9 @@ function ChatStatusMarker({ label, tone, kind = 'compaction', announce = false, 
                     <span data-slot="chat-compaction-progress">
                         <ChatActivityText activity={activity} className="text-xs text-inherit [&>span>span.invisible]:hidden" />
                     </span>
-                ) : label}
+                ) : (
+                    label
+                )}
             </AnimatedBadge>
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
         </div>
@@ -380,27 +466,38 @@ function ChatStatusMarker({ label, tone, kind = 'compaction', announce = false, 
 }
 
 function isCompactionFallback(event: ChatCompaction): boolean {
-    return event.type === 'context.compaction.ended' && event.payload.trigger === 'automatic' &&
+    return (
+        event.type === 'context.compaction.ended' &&
+        event.payload.trigger === 'automatic' &&
         (event.payload.status === 'failed' || event.payload.status === 'skipped') &&
-        !!event.payload.error?.message.includes('trying the next preferred compaction method');
+        !!event.payload.error?.message.includes('trying the next preferred compaction method')
+    );
 }
 
 type ChatCompactionRecord = { id: string; seq: number; event: ChatCompaction };
 
 function continuesCompaction(previous: ChatCompaction, next: ChatCompactionRecord): boolean {
-    if (previous.type !== 'context.compaction.ended' || previous.payload.trigger !== 'automatic' ||
-        next.event.payload.trigger !== 'automatic' || previous.sessionId !== next.event.sessionId ||
-        previous.runId !== next.event.runId || next.seq <= previous.seq) return false;
+    if (
+        previous.type !== 'context.compaction.ended' ||
+        previous.payload.trigger !== 'automatic' ||
+        next.event.payload.trigger !== 'automatic' ||
+        previous.sessionId !== next.event.sessionId ||
+        previous.runId !== next.event.runId ||
+        next.seq <= previous.seq
+    )
+        return false;
     return isCompactionFallback(previous) || (previous.payload.status === 'skipped' && next.seq === previous.seq + 1);
 }
 
 function groupCompactionAttempts(attempts: ChatCompaction[]): ChatCompactionRecord[] {
     const records: ChatCompactionRecord[] = [];
-    const ordered = attempts.map((event) => ({
-        id: event.payload.compactionId,
-        seq: event.type === 'context.compaction.ended' ? event.startedSeq ?? event.seq : event.seq,
-        event,
-    })).sort((left, right) => left.seq - right.seq);
+    const ordered = attempts
+        .map((event) => ({
+            id: event.payload.compactionId,
+            seq: event.type === 'context.compaction.ended' ? (event.startedSeq ?? event.seq) : event.seq,
+            event,
+        }))
+        .sort((left, right) => left.seq - right.seq);
     for (const record of ordered) {
         const previous = records.at(-1);
         if (previous && continuesCompaction(previous.event, record)) {
@@ -421,9 +518,7 @@ function ChatCompactionMarker({ event, activeRunId }: { event: ChatCompaction; a
     const pending = isCompacting(event, activeRunId);
     const outcome = !pending && event.type === 'context.compaction.ended' ? event.payload.status : undefined;
     const status = outcome === 'skipped' ? 'failed' : outcome;
-    const label = status
-        ? compactionLabels[status]
-        : pending ? activityLabel({ phase: 'compacting' }) : '上下文压缩未记录结果';
+    const label = status ? compactionLabels[status] : pending ? activityLabel({ phase: 'compacting' }) : '上下文压缩未记录结果';
     return (
         <ChatStatusMarker
             label={label}
@@ -443,16 +538,67 @@ function groupChatExchanges({ runs, messages }: ChatState): ChatExchange[] {
         else messagesByRun.set(message.runId, [message]);
     }
 
-    const exchanges: ChatExchange[] = [];
+    const records: ChatRunRecord[] = [];
     for (const run of runs) {
-        const record = { run, messages: messagesByRun.get(run.id) ?? [] };
+        const runMessages = messagesByRun.get(run.id) ?? [];
+        const userIndexes = runMessages.flatMap((message, index) => (message.role === 'user' ? [index] : []));
+        const starts = [0, ...userIndexes.slice(1)];
+        for (const [index, start] of starts.entries()) {
+            const end = starts[index + 1] ?? runMessages.length;
+            records.push({
+                key: starts.length === 1 ? run.id : `${run.id}:${index}`,
+                run,
+                messages: runMessages.slice(start, end),
+                isLastSegment: index === starts.length - 1,
+                startedAt: index === 0 ? run.startedAt : (runMessages[start]?.timestamp ?? run.startedAt),
+                endedAt: index + 1 < starts.length ? runMessages[starts[index + 1]]?.timestamp : run.endedAt,
+                segmentStart: starts.length === 1 ? undefined : runMessages[start]?.seq,
+                segmentEnd: index + 1 < starts.length ? runMessages[starts[index + 1]]?.seq : undefined,
+            });
+        }
+    }
+
+    const exchanges: ChatExchange[] = [];
+    for (const record of records) {
         const exchange = exchanges.at(-1);
         const previous = exchange?.at(-1);
-        if (exchange && previous && run.resumed && !hasAssistantText(previous.messages) &&
-            !record.messages.some(({ role }) => role === 'user')) exchange.push(record);
+        if (
+            exchange &&
+            previous &&
+            (previous.run.id === record.run.id ||
+                (record.run.resumed && !hasAssistantText(previous.messages) && !record.messages.some(({ role }) => role === 'user')))
+        )
+            exchange.push(record);
         else exchanges.push([record]);
     }
     return exchanges;
+}
+
+function groupExchangeSegments(exchange: ChatExchange): ChatExchange[] {
+    const groups: ChatExchange[] = [];
+    for (const segment of exchange) {
+        const current = groups.at(-1);
+        if (!current || segment.messages.some(({ role }) => role === 'user') || !segment.run.resumed) groups.push([segment]);
+        else current.push(segment);
+    }
+    return groups;
+}
+
+function hasExecutionActivity(messages: ChatMessage[]): boolean {
+    return messages.some(
+        (message) => message.role === 'assistant' && message.blocks.some((block) => block.type === 'thinking' || block.type === 'tool'),
+    );
+}
+
+function segmentDuration(group: ChatExchange): number | undefined {
+    const endedAt = group.at(-1)?.endedAt;
+    if (endedAt === undefined) return undefined;
+    const runId = group[0].run.id;
+    if (group.every(({ run }) => run.id === runId)) return Math.max(0, endedAt - group[0].startedAt);
+    return group.reduce(
+        (total, segment) => (segment.endedAt === undefined ? total : total + Math.max(0, segment.endedAt - segment.startedAt)),
+        0,
+    );
 }
 
 /** Displays the current state on every update, including unfinished content blocks. */
@@ -481,30 +627,53 @@ export function ChatWindow({ state }: { state: ChatState }) {
                         const { run } = exchange[exchange.length - 1];
                         const assistants = exchange.flatMap(({ messages }) => messages.filter((message) => message.role === 'assistant'));
                         const description = assistants.map(textOf).findLast((text) => text.trim()) ?? '';
-                        const durationMs = run.endedAt === undefined ? undefined : exchange.reduce(
-                            (total, { run: member }) => total + Math.max(0, (member.endedAt ?? member.startedAt) - member.startedAt), 0,
-                        );
-                        const running = run.status === 'running';
+                        const running = exchange.at(-1)?.isLastSegment === true && run.status === 'running';
                         const activeRunId = running ? run.id : undefined;
                         const compacting = running && compactionRecords.get(run.id)?.some(({ event }) => isCompacting(event, activeRunId));
+                        const segments = groupExchangeSegments(exchange);
                         return (
                             <div
-                                key={first.run.id}
+                                key={first.key}
                                 data-slot="chat-exchange"
-                                data-navigation-label={userNavigationLabel(first.messages)}
+                                data-navigation-label={userNavigationLabel(exchange.flatMap(({ messages }) => messages))}
                                 data-navigation-description={description}>
                                 <MessageGroup spacing="compact" className="gap-1">
-                                    {first.messages.filter((message) => message.role === 'user').map((message) => (
-                                        <ChatMessageRow key={message.id} message={message} />
-                                    ))}
-                                    {running && !compacting && <ChatRunLoading activity={state.activity} />}
-                                    <ChatRunContent exchange={exchange} durationMs={durationMs} compactions={compactionRecords} activeRunId={activeRunId} />
+                                    {segments.map((group, index) => {
+                                        const segment = group[0];
+                                        const lastGroup = index === segments.length - 1;
+                                        const endedAt = group.at(-1)?.endedAt;
+                                        const durationMs = hasExecutionActivity(group.flatMap(({ messages }) => messages))
+                                            ? segmentDuration(group)
+                                            : undefined;
+                                        return (
+                                            <Fragment key={segment.key}>
+                                                {segment.messages
+                                                    .filter((message) => message.role === 'user')
+                                                    .map((message) => (
+                                                        <ChatMessageRow key={message.id} message={message} />
+                                                    ))}
+                                                {lastGroup && running && !compacting && <ChatRunLoading activity={state.activity} />}
+                                                <ChatRunContent
+                                                    exchange={group}
+                                                    durationMs={durationMs}
+                                                    compactions={compactionRecords}
+                                                    activeRunId={activeRunId}
+                                                    showPause={lastGroup}
+                                                    settledOverride={!segment.isLastSegment && endedAt !== undefined ? true : undefined}
+                                                    segmentStart={segment.segmentStart}
+                                                    segmentEnd={segment.segmentEnd}
+                                                />
+                                            </Fragment>
+                                        );
+                                    })}
                                 </MessageGroup>
                             </div>
                         );
                     })}
                 </MessageGroup>
-                {groupCompactionAttempts(standaloneCompactions).map(({ id, event }) => <ChatCompactionMarker key={id} event={event} />)}
+                {groupCompactionAttempts(standaloneCompactions).map(({ id, event }) => (
+                    <ChatCompactionMarker key={id} event={event} />
+                ))}
                 {state.error && (
                     <p role="alert" className="mt-3 text-sm text-destructive">
                         {state.error}

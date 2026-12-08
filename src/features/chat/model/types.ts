@@ -1,9 +1,20 @@
-import type { AgentEventDelivery, Outcome } from '@centlu/agent-core';
+import type { AgentEventDelivery, MessageUsage, Outcome } from '@centlu/agent-core';
 
 export type ChatStatus = 'idle' | 'running' | 'complete' | 'error' | 'cancelled';
 export type ChatBlockStatus = 'streaming' | 'complete' | 'error' | 'cancelled';
 export type ChatActivity =
-    | { phase: 'preparing' | 'thinking' | 'tool-pending' | 'preparing-answer' | 'answering' | 'finishing' | 'paused' | 'awaiting' | 'compacting' }
+    | {
+          phase:
+              | 'preparing'
+              | 'thinking'
+              | 'tool-pending'
+              | 'preparing-answer'
+              | 'answering'
+              | 'finishing'
+              | 'paused'
+              | 'awaiting'
+              | 'compacting';
+      }
     | { phase: 'retrying'; attempt: number; maxAttempts: number; delayMs: number; error: string }
     | { phase: 'tool'; toolName: string };
 
@@ -36,13 +47,14 @@ export interface ChatImageBlock {
 }
 
 export type ChatBlock = ChatTextBlock | ChatToolBlock | ChatImageBlock;
-export type ChatUsage = NonNullable<Extract<AgentEventDelivery, { type: 'message.ended' }>['payload']['usage']>;
+export type ChatUsage = MessageUsage;
 
 export interface ChatMessage {
     id: string;
     runId: string;
     wireId?: string;
     seq?: number;
+    timestamp?: number;
     role: 'user' | 'assistant' | 'system';
     turn: number;
     blocks: ChatBlock[];

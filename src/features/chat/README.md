@@ -11,7 +11,7 @@
 
 桌面聊天的 beUI `ContextMeter` 展示最新的上下文用量，分母取 `options.setting.contextWindow`。助手消息结束和压缩成功都可以通过 `payload.usage` 更新用量，优先使用 `contextTokens`，旧数据使用 `totalTokens`。
 
-`agent-core` 1.1.11 的 Bun 补丁保留实时 `message.delta` 和仅含元数据的实时 `message.ended`。完整消息仍从历史读取。
+`agent-core` 1.1.18 直接保留实时 `message.delta` 和完整 `message.ended`，无需本地补丁。
 
 运行 `bun run test:chat:electron` 可在 Electron 内验证实际聊天组件：core 缓冲后由 renderer
 直接展示、三轮正文连续增长、工具和文字交错到达、完成等待尾部，以及后台页面和减少动态效果设置。该检查使用实际
@@ -26,14 +26,15 @@ worker 与已配置模型，将完整事件和时间保存到 `.pi/chat-stream-l
 - `tool.call.ready` 关联消息和工具参数，`tool.execution.updated` 替换进度快照，`tool.execution.ended` 提供运行状态和结果。
 - `message.ended` 结束消息，`turn.ended` 结束一个模型轮次，`run.ended` 结束整次运行。中断或错误时保留已接收内容。
 - 切页只退订界面观察。当前请求继续接收事件，停止按钮按请求 ID 取消生成。
-- 每次运行的起止时间和状态按 `runId` 保存在 `ChatState.runs`。只有通过「继续执行」发起的 run 才会与上一轮无助手正文的 run 合并。用户新提问单独展示并计时。运行内的压缩标记按事件顺序独立展示。续跑标记随运行起始事件保存，旧记录缺少标记时各轮单独展示。合并后的「用时」累加起止时间齐全的运行时长，暂停间隔不计入。
+- 每次运行的起止时间和状态按 `runId` 保存在 `ChatState.runs`。只有通过「继续执行」发起的 run 才会与上一轮无助手正文的 run 合并。用户新提问单独展示并计时。运行内的压缩标记按事件顺序独立展示。历史中的续跑标记由渲染层根据该 run 是否包含用户提问推导；Worker 只读取 Core 历史，不做续跑判断，也不改写历史写入。合并后的「用时」累加起止时间齐全的运行时长，暂停间隔不计入。
 - 运行中的吸顶状态显示在合并后的思考和工具记录上方，并随本次运行的阶段更新。
 - 手动中断且尚无正文时，在执行记录下方显示「已暂停」分隔条。续跑的思考和工具调用接在分隔条后，运行完成时将分隔条一并折叠。已有正文的中断显示「已停止」。
 - 从请求发起、尚未收到第一条消息起，就显示动态执行文案，运行中不显示计时数字，也不启动运行时长的界面计时器。转圈指示只显示在左侧会话列表。
   状态位于本次用户提问下方的正常消息流中，使用 `sticky top-0`
   ，仅当该行滚到可视区顶部时吸顶，向回滚时恢复原位。状态由实际事件切换为准备中、思考中、准备调用工具、搜索中、读取文件中、编辑文件中、运行命令中、准备回答、正在回答、正在收尾或正在重试；不预设顺序。跨
-  turn 和 delta 不改变执行起点，重新进入页面恢复实际执行阶段。整次完成后移除吸顶状态，“用时”显示实际执行时长并随对话滚动，纯正文回答也显示该用时。时长支持秒、分秒、小时分秒，例如
-  `59秒`、`2分 3秒`、`1小时 2分 3秒`。
+  turn 和 delta 不改变执行起点，重新进入页面恢复实际执行阶段。整次完成后移除吸顶状态；问答段包含思考或工具执行时分别显示该段
+  “用时”并随对话滚动，只有一个最终正文回答时不显示用时。时长支持秒、分秒、小时分秒，例如 `59秒`、`2分 3秒`、
+  `1小时 2分 3秒`。
 - 生成中按协议顺序实时展示；整次成功结束或手动中断后，除最后一个 turn 的正文外，所有思考、工具和中间回答默认折叠为“用时 2m3s >
   ”。最后一个 turn 没有正文时，仅显示用时摘要。展开后显示原始顺序的执行记录，其中工具组、每次工具执行详情和思考仍各自默认收起，可逐层展开；最终回答只显示一次。失败时保留部分内容的展开状态。左侧导航仍按整次问答定位。
 - 完成后的“用时”按钮随执行记录正常滚动，不吸顶；执行中的动态状态仍在滚到顶部时吸顶。工具命令标题使用静态文字，避免滚动切换动画的模糊影响可读性。
@@ -58,11 +59,15 @@ worker 与已配置模型，将完整事件和时间保存到 `.pi/chat-stream-l
 
 ## Electron ChatRuntime
 
-`desktop.chatRuntime.send(sessionId, prompt)` 通过 MessagePort 和私有父子进程 IPC 把输入送到专用常驻 Worker。Electron
-在首次连接聊天池时启动 Bun 子进程，由该进程管理 Worker。Worker 通过 `createManager(store, life)` 接入 Agent，并使用 Core 的内存 store 管理待处理消息和会话生命周期。每次提交前调用 `manager.bindListener(sessionId, listener)`，Core 在重复绑定时保留原监听器。前端在提交或生成期间拦截重复操作。`desktop.chatRuntime.abort(sessionId)` 直接向 Core 提交该会话的 `user-interrupt`。`events.chatRuntime.event` 通过 `sessionId` 转发 Agent 的 `AgentEventDelivery`。
+`desktop.chatRuntime.send(sessionId, prompt, mode)` 通过 MessagePort 和私有父子进程 IPC 把输入送到专用常驻 Worker。Electron
+在首次连接聊天池时启动 Bun 子进程，由该进程管理 Worker。Worker 通过 `createManager(store, life)` 接入 Agent，并使用 Core 的内存 store 管理待处理消息和会话生命周期。每次提交前调用 `manager.bindListener(sessionId, listener)`，Core 在重复绑定时保留原监听器。前端只拦截尚未受理的重复提交，不阻止运行中的插话。`desktop.chatRuntime.abort(sessionId)` 直接向 Core 提交该会话的 `user-interrupt`。`events.chatRuntime.event` 通过 `sessionId` 转发 Agent 的 `AgentEventDelivery`。
 
-最近一轮失败或中断、没有助手正文且草稿为空时，输入框主按钮切换为「继续执行」。`desktop.chatRuntime.resume(sessionId)` 提交 Agent 原生的
-`user-resume`。恢复请求可以从快照重新连接，也可以用停止按钮中断。若上一轮已有正文，输入框直接提供发送操作。
+生成期间输入框保持可编辑。空草稿时主按钮是停止；有文字时主按钮发送，并以 `steer` 模式送入当前 run。Core
+还支持 `aside` 和 `followup`，分别用于旁注和当前轮结束后处理。运行中的每次用户输入都直接交给 Core，并在渲染层按
+用户消息拆成独立的消息块；左侧导航仍按 `run` 分组，同一个 run 内的多次输入保持在同一导航项中。
+
+最近一轮失败或中断且草稿为空时，输入框主按钮切换为「继续执行」，无论上一轮是否已有正文。`desktop.chatRuntime.resume(sessionId)`
+提交 Agent 原生的 `user-resume`。恢复请求可以从快照重新连接，也可以用停止按钮中断。
 
 提交首条输入时，客户端先用本地生成的 ID 和前 30 个字符显示侧栏入口，并立即进入会话子路由。首条消息要等会话保存成功、附件准备就绪且聊天连接可用后才发送；保存失败时移除临时入口。保存成功后，
 `session` Worker 独立请求模型生成标题。生成成功时更新 SQLite
@@ -81,14 +86,15 @@ worker 与已配置模型，将完整事件和时间保存到 `.pi/chat-stream-l
 `bun run dev:electron` 使用启动脚本的 Bun 可执行文件。桌面发行包随平台打包 Bun 和 `agent-core` 的生产依赖。
 聊天 Worker 意外退出时，Bun 池回收并替换线程。Bun 池进程退出时，聊天连接会按现有策略重连。
 
-Agent SDK 在运行时把上下文保存在内存中。Worker 重启后，Core 在重新创建会话时通过 `HistoryStore.load_history_from_store` 读取事件日志，恢复模型上下文。`ChatView` 在 Electron 中默认使用上述接入。
+Agent SDK 在运行时把上下文保存在内存中。Worker 重启后，Core 在重新创建会话时读取事件日志，恢复模型上下文。聊天窗口通过
+`SessionManager.loadHistory` 读取展示历史，历史写入由 Core 独立完成。`ChatView` 在 Electron 中默认使用上述接入。
 
 ## Electron task
 
 可用通用任务适配器对接其他业务的任务事件通道。
 
 ```tsx
-await chat.run(createTaskChatSource(job, listener => job.events.event(listener)));
+await chat.run(createTaskChatSource(job, (listener) => job.events.event(listener)));
 ```
 
 也可以用 `<ChatView createSource={factory} />` 注入上述来源。已有任务订阅可直接调用 `chat.receive(event)`
@@ -104,7 +110,7 @@ await chat.run(createTaskChatSource(job, listener => job.events.event(listener))
 ## Markdown 能力与依赖边界
 
 | 能力                                                     | 当前实现                                                                                   | 依赖／后续工作                                                           |
-|----------------------------------------------------------|--------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | 标题、强调、引用、列表、删除线、表格、图片、自动识别网址 | 已支持                                                                                     | 已有 markdown-it                                                         |
 | 数学公式                                                 | 已支持                                                                                     | 已有 KaTeX 与 TeX 解析插件，字体本地打包                                 |
 | 代码高亮                                                 | Electron worker 按需加载 Shiki 自带语言，兼容官方别名及 golang、typescriptreact 等常用标签 | 已有 Shiki，无需安装语言编译器；普通浏览器预览保持纯文本                 |
