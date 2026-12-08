@@ -42,12 +42,14 @@ export interface InlineSliderProps extends SliderOptions {
     format?: (value: number) => string;
     /** Show markers for the ten evenly spaced snap stops, except where they overlap inline text. */
     showTicks?: boolean;
+    /** Expected track width for the first frame, before measurement. */
+    initialWidth?: number;
     className?: string;
 }
 
 /** An always-visible inline slider with an inset fill and a thumb that parts
  * around its labels, keeping their text readable as the handle passes them. */
-export function InlineSlider({ label, format = String, showTicks = true, className, ...options }: InlineSliderProps) {
+export function InlineSlider({ label, format = String, showTicks = true, initialWidth = 292, className, ...options }: InlineSliderProps) {
     const reduce = useReducedMotion();
     const step = options.step && options.step > 0 ? options.step : 1;
     const precision = step.toFixed(6).replace(/0+$/, '').split('.')[1]?.length ?? 0;
@@ -60,7 +62,7 @@ export function InlineSlider({ label, format = String, showTicks = true, classNa
     const labelRef = useRef<HTMLSpanElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
     const [geometry, setGeometry] = useState({
-        width: 292,
+        width: initialWidth,
         labelWidth: 22,
         readoutWidth: 24,
     });
@@ -124,6 +126,7 @@ export function InlineSlider({ label, format = String, showTicks = true, classNa
     // Never derive dragging pixels from a rounded value or swap to a lagging spring.
     const handleX = useMotionValue(restingX);
     const restingTarget = useRef(restingX);
+    const positioned = useRef(false);
     const settleTo = useCallback(
         (x: number) => {
             restingTarget.current = x;
@@ -135,8 +138,14 @@ export function InlineSlider({ label, format = String, showTicks = true, classNa
     );
     useLayoutEffect(() => {
         if (gesture.current || restingTarget.current === restingX) return;
+        if (!positioned.current) {
+            positioned.current = true;
+            restingTarget.current = restingX;
+            handleX.jump(restingX);
+            return;
+        }
         settleTo(restingX);
-    }, [restingX, settleTo]);
+    }, [handleX, restingX, settleTo]);
     useEffect(
         () => () => {
             handleX.stop();
@@ -144,7 +153,10 @@ export function InlineSlider({ label, format = String, showTicks = true, classNa
         },
         [handleX],
     );
-    const fillRight = useTransform(handleX, (x) => (x >= endX ? geometry.width - 2 : x + 8));
+    // Treat the last few pixels as the end stop. When the track is remeasured,
+    // the handle and the new end can briefly differ by a subpixel or two; this
+    // keeps a full fill from showing a one-frame gap before it snaps flush.
+    const fillRight = useTransform(handleX, (x) => (x >= endX - 4 ? geometry.width - 2 : x + 8));
     // Slide a fixed-size fill inside the inset clipping window. The labels and
     // dots stay above it, and only transforms animate.
     const fillX = useTransform(fillRight, (right) => right - geometry.width + 2);

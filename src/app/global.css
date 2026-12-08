@@ -186,7 +186,11 @@ body {
 
 /* 思考内联滑杆：轨道、填充、刻度和圆形拇指共用档位强调色。 */
 .thinking-slider-neutral {
-    --thinking-slider-color: #737982;
+    --thinking-slider-color: rgb(0 0 0 / 15%);
+}
+
+.dark .thinking-slider-neutral {
+    --thinking-slider-color: rgb(255 255 255 / 15%);
 }
 
 .thinking-slider-high {
@@ -203,6 +207,10 @@ body {
 
 .thinking-slider-ultra {
     --thinking-slider-color: #818cf8;
+}
+
+.thinking-inline-slider > div[aria-hidden='true']:first-child {
+    inset-inline: 0;
 }
 
 .thinking-inline-slider > div[aria-hidden='true']:first-child > div {

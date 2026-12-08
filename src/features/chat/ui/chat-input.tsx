@@ -301,16 +301,18 @@ export function ChatInput({
                     align="start"
                     sideOffset={8}
                     radius={16}
-                    className="w-[320px] p-2">
+                    className="w-[264px] p-2">
                     <InlineSlider
-                        label={t('chat.thinkingSelector')}
+                        label=""
                         value={selectedThinkingIndex}
                         min={0}
                         max={availableThinkingLevels.length - 1}
                         step={1}
+                        initialWidth={246}
                         disabled={disabled || busy}
                         aria-label={t('chat.thinkingSelector')}
-                        format={(index) => {
+                        format={() => ''}
+                        formatValueText={(index) => {
                             const level = availableThinkingLevels[index];
                             return level ? t(`common.${thinkingKeys[level]}`) : '';
                         }}
