@@ -36,3 +36,4 @@ release
 
 # Pi agent session scratch (background task logs/output), not part of the project
 .pi/
+agent-context/
