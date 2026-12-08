@@ -1,5 +1,6 @@
 import { contextBridge } from 'electron';
 import type { AgentEvent, AgentEventData } from '@centlu/agent-core';
+import type { ModelChooser } from '../../service/model/model.model.ts';
 import type { SessionStore } from '../../service/session/session.model.ts';
 
 function installNewChatFixture() {
@@ -12,6 +13,7 @@ function installNewChatFixture() {
     let creating: SessionStore | undefined;
     let activity = { revision: 0, sessionIds: [] as string[] };
     let finishRun: (() => void) | undefined;
+    const allowModel = Promise.withResolvers<void>();
     const allowCreate = Promise.withResolvers<void>();
     const allowSnapshot = Promise.withResolvers<void>();
     const allowTitle = Promise.withResolvers<void>();
@@ -36,6 +38,13 @@ function installNewChatFixture() {
                     port1.postMessage({ kind: 'event', channel: 'chatRuntime:event:events', payload });
                 };
                 switch (`${group}.${data.method}`) {
+                    case 'model.chooser':
+                        await allowModel.promise;
+                        result({
+                            choices: [{ modelId: 'fixture', name: 'Fixture model', thinkingLevel: 'high', contextWindow: 450000 }],
+                            selection: { modelId: 'fixture', thinkingLevel: 'high' },
+                        } satisfies ModelChooser);
+                        break;
                     case 'session.list':
                         result(sessions);
                         break;
@@ -129,6 +138,7 @@ function installNewChatFixture() {
     }
 
     const composer = () => document.querySelector<HTMLTextAreaElement>('textarea');
+    const composerFocused = () => composer() !== null && document.activeElement === composer();
     const thread = () => document.querySelector('[data-slot="message-scroller"]');
     function pressNewChat(modifier: 'ctrlKey' | 'metaKey') {
         const event = new KeyboardEvent('keydown', { key: 'n', [modifier]: true, bubbles: true, cancelable: true });
@@ -139,19 +149,26 @@ function installNewChatFixture() {
     Object.assign(window, {
         async testNewChat() {
             await waitFor(composer, 'The home composer did not render');
-            if (thread() || composer()!.value) throw new Error('Home must open with only an empty composer, not a conversation');
+            if (thread() || composer()!.value) throw new Error('Home must open with an empty composer and no conversation');
             if (sessions.length || sent.length) throw new Error('Opening the home page must not start a session');
 
             document.querySelector<HTMLElement>('aside a[href="#/project"]')!.click();
             await waitFor(() => location.hash === '#/project' && !composer(), 'The project page did not render');
             pressNewChat('ctrlKey');
             await waitFor(() => location.hash === '#/' && composer() && !composer()!.value, 'Ctrl+N must open the new chat composer');
+            if (!composer()!.disabled) throw new Error('The composer must wait for the available models');
+            allowModel.resolve();
+            await waitFor(composerFocused, 'Ctrl+N must focus the composer as soon as it becomes available');
             if (creating || sent.length) throw new Error('The shortcut must not create a session before the first message');
 
             const prompt = 'First message';
             const input = composer()!;
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, prompt);
             input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.blur();
+            pressNewChat('ctrlKey');
+            await waitFor(composerFocused, 'Ctrl+N must refocus the composer from the new chat page');
+            if (composer()?.value !== prompt) throw new Error('Refocusing the composer must preserve the draft');
             input.form!.requestSubmit();
             input.form!.requestSubmit();
             await waitFor(() => creating, 'Submitting must immediately create one session');
@@ -204,6 +221,7 @@ function installNewChatFixture() {
             if (document.querySelector('aside a[href="#/idle"] [role="status"]')) throw new Error('Idle sessions must not show a spinner');
             pressNewChat('metaKey');
             await waitFor(() => location.hash === '#/' && composer() && !composer()!.value && !thread(), 'Cmd+N must open a blank new chat');
+            await waitFor(composerFocused, 'Cmd+N must focus the composer after leaving a conversation');
             if (sent.length !== 1 || sessions.length !== 2) throw new Error('Cmd+N must not start another session or send a message');
             if (!spinner()) throw new Error('The sidebar spinner must survive leaving the running conversation');
             finishRun!();

@@ -52,14 +52,7 @@ function toTranslation(node: Messages, locale: Locale): Record<string, unknown> 
 const messages: Messages = {
     chat: {
         newSession: { 'zh-CN': '新对话', en: 'New chat' },
-        welcome: {
-            label: { 'zh-CN': 'WALI · AI 工作台', en: 'WALI · AI WORKSPACE' },
-            title: { 'zh-CN': '今天想做点什么？', en: 'What would you like to work on?' },
-            description: {
-                'zh-CN': '从一个问题开始，比如了解项目结构、规划新功能，或整理技术文档。',
-                en: 'Start with a question about your project, plan a feature, or draft some documentation.',
-            },
-        },
+        welcome: { 'zh-CN': '今天想做点什么？', en: 'What would you like to work on?' },
         resume: { 'zh-CN': '继续执行', en: 'Continue' },
         resumeUnavailable: { 'zh-CN': '执行上下文不可用，可以输入新消息', en: 'Run context is unavailable. You can send a new message.' },
         modelSelector: { 'zh-CN': '模型', en: 'Model' },

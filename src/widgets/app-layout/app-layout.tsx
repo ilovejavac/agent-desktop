@@ -14,7 +14,7 @@ export function AppLayout() {
             if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'n') return;
 
             event.preventDefault();
-            if (!event.repeat && pathname !== '/') void navigate('/');
+            if (!event.repeat) void navigate('/', { replace: pathname === '/', state: { focusComposer: true } });
         };
 
         window.addEventListener('keydown', handleNewChat);
