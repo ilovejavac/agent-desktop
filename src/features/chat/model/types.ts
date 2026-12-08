@@ -58,6 +58,7 @@ export interface ChatMessage {
     role: 'user' | 'assistant' | 'system';
     turn: number;
     blocks: ChatBlock[];
+    originalText?: string;
     status: ChatBlockStatus;
     hasFullContent?: boolean;
     usage?: ChatUsage;

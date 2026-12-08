@@ -45,6 +45,8 @@ const UNFOLD_SPRING = {
 } as const;
 // Exits are faster than entrances: the panel folds back on a short ease.
 const UNFOLD_EXIT = { duration: 0.2, ease: EASE_OUT } as const;
+const POP_IN = { duration: 0.2, ease: EASE_OUT } as const;
+const POP_OUT = { duration: 0.12, ease: EASE_OUT } as const;
 const RADIUS = 12;
 // How far the open panel sits from the trigger once it has pulled away.
 const GAP = 8;
@@ -73,7 +75,7 @@ interface SelectContextValue {
     /** Closes the panel; focus inside it returns to the trigger. */
     close: () => void;
     reduce: boolean;
-    animated: boolean;
+    animated: boolean | 'pop';
     progress: MotionValue<number>;
     triggerId: string;
     listId: string;
@@ -110,8 +112,8 @@ export interface SelectProps {
      * which one is open to paint it above its neighbours.
      */
     onOpenChange?: (open: boolean) => void;
-    /** Keep the popup open/close instant while retaining the normal listbox behavior. */
-    animated?: boolean;
+    /** Use 'pop' for a short whole-panel entrance, or false for an instant popup. */
+    animated?: boolean | 'pop';
     disabled?: boolean;
     className?: string;
     children: ReactNode;
@@ -190,7 +192,8 @@ export function Select({
             progress.jump(open ? 1 : 0);
             return;
         }
-        const animation = animate(progress, open ? 1 : 0, reduce ? { duration: 0.12 } : open ? UNFOLD_SPRING : UNFOLD_EXIT);
+        const transition = animated === 'pop' ? (open ? POP_IN : POP_OUT) : (open ? UNFOLD_SPRING : UNFOLD_EXIT);
+        const animation = animate(progress, open ? 1 : 0, reduce ? { duration: 0.12 } : transition);
         return () => animation.stop();
     }, [open, progress, reduce, animated]);
 
@@ -259,6 +262,7 @@ export interface SelectTriggerProps {
 export function SelectTrigger({ className, children }: SelectTriggerProps) {
     const ctx = useSelectContext('SelectTrigger');
     const isTop = ctx.placement === 'top';
+    const unfold = ctx.animated === true && !ctx.reduce;
     // The edge facing the panel flattens while the panel is attached to it and
     // rounds back as the panel pulls away — the two pinch apart — on the same
     // curve the panel moves on. The far edge stays rounded.
@@ -280,10 +284,10 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
                 }
             }}
             style={{
-                borderTopLeftRadius: ctx.animated && !ctx.reduce && isTop ? nearRadius : RADIUS,
-                borderTopRightRadius: ctx.animated && !ctx.reduce && isTop ? nearRadius : RADIUS,
-                borderBottomLeftRadius: ctx.animated && !ctx.reduce && !isTop ? nearRadius : RADIUS,
-                borderBottomRightRadius: ctx.animated && !ctx.reduce && !isTop ? nearRadius : RADIUS,
+                borderTopLeftRadius: unfold && isTop ? nearRadius : RADIUS,
+                borderTopRightRadius: unfold && isTop ? nearRadius : RADIUS,
+                borderBottomLeftRadius: unfold && !isTop ? nearRadius : RADIUS,
+                borderBottomRightRadius: unfold && !isTop ? nearRadius : RADIUS,
             }}
             className={cn(
                 'relative z-10 flex w-full items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors',
@@ -292,7 +296,7 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
                 className,
             )}>
             {children}
-            <motion.span aria-hidden style={{ rotate: ctx.animated ? rotate : ctx.open ? 180 : 0 }} className="text-muted-foreground">
+            <motion.span aria-hidden style={{ rotate: ctx.animated === true ? rotate : ctx.open ? 180 : 0 }} className="text-muted-foreground">
                 <ChevronDown className="h-4 w-4" />
             </motion.span>
         </motion.button>
@@ -335,7 +339,7 @@ export function SelectContent({ className, children }: SelectContentProps) {
     const [wasOpen, setWasOpen] = useState(open);
     if (open !== wasOpen) {
         setWasOpen(open);
-        setExiting(open ? false : ctx.animated);
+        setExiting(!open && Boolean(ctx.animated));
     }
     const present = ctx.animated ? open || exiting : open;
     useMotionValueEvent(progress, 'animationComplete', () => {
@@ -366,15 +370,15 @@ export function SelectContent({ className, children }: SelectContentProps) {
     }, [open, ctx.triggerId, setPlacement]);
 
     const isTop = ctx.placement === 'top';
+    const pop = ctx.animated === 'pop' && !reduce;
 
-    // Reveal a full-size panel from its near edge. No ancestor scales the list,
-    // so rows, borders and shadow keep their natural thickness. The clip and
-    // corner writes can paint; only the gap uses a transform. All read one
-    // progress value, with no animated layout properties.
-    const ready = ctx.animated && height > 0 && !reduce;
+    // The default unfold reveals the panel from its near edge without scaling the rows.
+    const ready = ctx.animated === true && height > 0 && !reduce;
     const fromY = ready ? (isTop ? GAP : -GAP) : 0;
     const detach = useTransform(progress, [0.4, 1], [0, 1]);
     const y = useTransform(detach, (d) => lerp(fromY, 0, d));
+    const popY = useTransform(progress, [0, 1], [isTop ? 6 : -6, 0]);
+    const popScale = useTransform(progress, [0, 1], [0.94, 1]);
     const nearRadius = useTransform(detach, (d) => (ready ? RADIUS * d : RADIUS));
     const borderRadius = useTransform(nearRadius, (near) =>
         isTop ? `${RADIUS}px ${RADIUS}px ${near}px ${near}px` : `${near}px ${near}px ${RADIUS}px ${RADIUS}px`,
@@ -390,9 +394,7 @@ export function SelectContent({ className, children }: SelectContentProps) {
         const corners = isTop ? `${RADIUS}px ${RADIUS}px ${near}px ${near}px` : `${near}px ${near}px ${RADIUS}px ${RADIUS}px`;
         return `inset(${inset} round ${corners})`;
     });
-    // The surface materialises over its first frames rather than popping in as
-    // a lip; with reduced motion the fade is the whole entrance.
-    const opacity = useTransform(progress, reduce ? [0, 1] : [0, 0.12], [0, 1]);
+    const opacity = useTransform(progress, reduce || pop ? [0, 1] : [0, 0.12], [0, 1]);
 
     return (
         <motion.div
@@ -412,23 +414,23 @@ export function SelectContent({ className, children }: SelectContentProps) {
                 visibility: present ? undefined : 'hidden',
                 maxHeight: present ? undefined : 0,
                 borderWidth: present ? undefined : 0,
-                y: ctx.animated ? y : 0,
-                clipPath: ctx.animated ? clipPath : 'none',
-                borderRadius: ctx.animated ? borderRadius : RADIUS,
+                y: pop ? popY : ctx.animated ? y : 0,
+                scale: pop ? popScale : undefined,
+                transformOrigin: pop ? `left ${isTop ? 'bottom' : 'top'}` : undefined,
+                clipPath: ready ? clipPath : 'none',
+                borderRadius: ready ? borderRadius : RADIUS,
                 opacity: ctx.animated ? opacity : 1,
                 pointerEvents: open ? 'auto' : 'none',
                 marginTop: isTop ? 0 : GAP,
                 marginBottom: isTop ? GAP : 0,
             }}
-            // flush against the trigger, then separates into its own rounded pill;
-            // sits above or below depending on available space
             className={cn(
                 'absolute left-0 right-0 z-20 overflow-hidden border border-border bg-background shadow-lg',
                 isTop ? 'bottom-full' : 'top-full',
                 className,
             )}>
             <ActiveOptionContext.Provider value={activeId}>
-                <motion.div initial={false} animate={ctx.animated ? (open ? 'show' : 'hidden') : undefined} className="p-1">
+                <motion.div initial={false} animate={ctx.animated === true ? (open ? 'show' : 'hidden') : undefined} className="p-1">
                     <SharedLayoutBg
                         inset={0}
                         pillClassName="rounded-lg bg-[var(--nav-highlight)]"
@@ -462,7 +464,7 @@ export function SelectItem({ value, disabled = false, className, children }: Sel
     useLayoutEffect(() => () => ctx.unregister(value), [ctx.unregister, value]);
 
     return (
-        <motion.div variants={ctx.animated && !ctx.reduce ? ITEM_VARIANTS : undefined} className="relative">
+        <motion.div variants={ctx.animated === true && !ctx.reduce ? ITEM_VARIANTS : undefined} className="relative">
             <button
                 type="button"
                 role="option"

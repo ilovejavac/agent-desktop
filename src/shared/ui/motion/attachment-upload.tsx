@@ -8,11 +8,7 @@ import {
     AlertCircle,
     Check,
     ExternalLink,
-    FileImage,
-    Link as LinkIcon,
     LoaderCircle,
-    Mic,
-    Paperclip,
     Pause,
     Play,
     RotateCcw,
@@ -20,7 +16,7 @@ import {
     X
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Tooltip } from '@/shared/ui/motion/tooltip.tsx';
 import { EASE_OUT, SPRING_LAYOUT, SPRING_PRESS } from '@/lib/ease.ts';
@@ -52,6 +48,15 @@ export type AttachmentUploadClassNames = {
     row?: string;
 };
 
+export type AttachmentUploadHandle = {
+    /** 打开系统多选文件窗口。 */
+    open: () => void;
+    /** 把外部（拖放、粘贴）得到的文件并入同一个附件队列。 */
+    addFiles: (files: File[]) => void;
+    /** 清空队列并释放本地对象 URL。 */
+    clear: () => void;
+};
+
 export interface AttachmentUploadProps {
     value?: AttachmentUploadItem[];
     defaultValue?: AttachmentUploadItem[];
@@ -67,6 +72,9 @@ export interface AttachmentUploadProps {
     maxFiles?: number;
     maxFileSize?: number;
     disabled?: boolean;
+    readOnly?: boolean;
+    /** `inline` 只渲染附件预览列表，不渲染拖放区与标题，供输入框内嵌使用。 */
+    variant?: 'default' | 'inline';
     title?: string;
     description?: string;
     attachmentsLabel?: string;
@@ -184,11 +192,266 @@ function inferKind(file: File): AttachmentUploadKind {
     return 'file';
 }
 
-function AttachmentIcon({ kind }: { kind: AttachmentUploadKind }) {
-    if (kind === 'link') return <LinkIcon className="size-4" />;
-    if (kind === 'image') return <FileImage className="size-4" />;
-    if (kind === 'audio') return <Mic className="size-4" />;
-    return <Paperclip className="size-4" />;
+const fileIcons = {
+    astro: 'i-catppuccin-astro',
+    audio: 'i-catppuccin-audio',
+    bun: 'i-catppuccin-bun',
+    c: 'i-catppuccin-c',
+    cert: 'i-catppuccin-certificate',
+    cmake: 'i-catppuccin-cmake',
+    config: 'i-catppuccin-config',
+    cpp: 'i-catppuccin-cpp',
+    csharp: 'i-catppuccin-csharp',
+    css: 'i-catppuccin-css',
+    csv: 'i-catppuccin-ms-excel',
+    dart: 'i-catppuccin-dart',
+    diff: 'i-catppuccin-diff',
+    docker: 'i-catppuccin-docker',
+    dotenv: 'i-catppuccin-env',
+    epub: 'i-catppuccin-text',
+    excel: 'i-catppuccin-ms-excel',
+    font: 'i-catppuccin-font',
+    git: 'i-catppuccin-git',
+    go: 'i-catppuccin-go',
+    html: 'i-catppuccin-html',
+    image: 'i-catppuccin-image',
+    ini: 'i-catppuccin-config',
+    java: 'i-catppuccin-java',
+    javascript: 'i-catppuccin-javascript',
+    json: 'i-catppuccin-json',
+    jupyter: 'i-catppuccin-jupyter',
+    key: 'i-catppuccin-key',
+    kotlin: 'i-catppuccin-kotlin',
+    less: 'i-catppuccin-less',
+    license: 'i-catppuccin-license',
+    lua: 'i-catppuccin-lua',
+    markdown: 'i-catppuccin-markdown',
+    matlab: 'i-catppuccin-matlab',
+    mysql: 'i-catppuccin-database',
+    npm: 'i-catppuccin-npm',
+    patch: 'i-catppuccin-diff',
+    pdf: 'i-catppuccin-pdf',
+    pgsql: 'i-catppuccin-database',
+    php: 'i-catppuccin-php',
+    pnpm: 'i-catppuccin-pnpm',
+    powershell: 'i-catppuccin-powershell',
+    powerpoint: 'i-catppuccin-ms-powerpoint',
+    python: 'i-catppuccin-python',
+    r: 'i-catppuccin-r',
+    react: 'i-catppuccin-typescript-react',
+    reactTs: 'i-catppuccin-typescript-react',
+    readme: 'i-catppuccin-readme',
+    ruby: 'i-catppuccin-ruby',
+    rust: 'i-catppuccin-rust',
+    sass: 'i-catppuccin-sass',
+    scala: 'i-catppuccin-scala',
+    shell: 'i-catppuccin-bash',
+    sql: 'i-catppuccin-database',
+    sqlite: 'i-catppuccin-database',
+    svelte: 'i-catppuccin-svelte',
+    swift: 'i-catppuccin-swift',
+    text: 'i-catppuccin-text',
+    tex: 'i-catppuccin-latex',
+    toml: 'i-catppuccin-toml',
+    typescript: 'i-catppuccin-typescript',
+    url: 'i-catppuccin-url',
+    video: 'i-catppuccin-video',
+    vue: 'i-catppuccin-vue',
+    word: 'i-catppuccin-ms-word',
+    xml: 'i-catppuccin-xml',
+    yaml: 'i-catppuccin-yaml',
+    yarn: 'i-catppuccin-yarn',
+    zip: 'i-catppuccin-zip',
+} as const;
+
+/** 常见文件格式 → Catppuccin 的现代线性文件图标。 */
+const fileTypeVisuals: Record<string, string> = {
+    pdf: fileIcons.pdf,
+    doc: fileIcons.word,
+    docx: fileIcons.word,
+    docm: fileIcons.word,
+    dot: fileIcons.word,
+    dotx: fileIcons.word,
+    pages: fileIcons.text,
+    rtf: fileIcons.word,
+    odt: fileIcons.word,
+    xls: fileIcons.excel,
+    xlsx: fileIcons.excel,
+    xlsm: fileIcons.excel,
+    xlt: fileIcons.excel,
+    xltx: fileIcons.excel,
+    numbers: fileIcons.excel,
+    ods: fileIcons.excel,
+    csv: fileIcons.csv,
+    tsv: fileIcons.csv,
+    ppt: fileIcons.powerpoint,
+    pptx: fileIcons.powerpoint,
+    pptm: fileIcons.powerpoint,
+    pps: fileIcons.powerpoint,
+    ppsx: fileIcons.powerpoint,
+    pot: fileIcons.powerpoint,
+    potx: fileIcons.powerpoint,
+    key: fileIcons.powerpoint,
+    odp: fileIcons.powerpoint,
+    md: fileIcons.markdown,
+    mdx: fileIcons.markdown,
+    markdown: fileIcons.markdown,
+    mdown: fileIcons.markdown,
+    txt: fileIcons.text,
+    log: fileIcons.text,
+    epub: fileIcons.epub,
+    mobi: fileIcons.epub,
+    azw3: fileIcons.epub,
+    tex: fileIcons.tex,
+    latex: fileIcons.tex,
+    ipynb: fileIcons.jupyter,
+    json: fileIcons.json,
+    jsonc: fileIcons.json,
+    json5: fileIcons.json,
+    yaml: fileIcons.yaml,
+    yml: fileIcons.yaml,
+    toml: fileIcons.toml,
+    ini: fileIcons.ini,
+    conf: fileIcons.config,
+    config: fileIcons.config,
+    env: fileIcons.dotenv,
+    properties: fileIcons.config,
+    sql: fileIcons.sql,
+    sqlite: fileIcons.sqlite,
+    db: fileIcons.sqlite,
+    mysql: fileIcons.mysql,
+    pgsql: fileIcons.pgsql,
+    sh: fileIcons.shell,
+    bash: fileIcons.shell,
+    fish: fileIcons.shell,
+    zsh: fileIcons.shell,
+    ps1: fileIcons.powershell,
+    html: fileIcons.html,
+    htm: fileIcons.html,
+    xml: fileIcons.xml,
+    xhtml: fileIcons.xml,
+    css: fileIcons.css,
+    scss: fileIcons.sass,
+    sass: fileIcons.sass,
+    less: fileIcons.less,
+    js: fileIcons.javascript,
+    mjs: fileIcons.javascript,
+    cjs: fileIcons.javascript,
+    jsx: fileIcons.react,
+    ts: fileIcons.typescript,
+    mts: fileIcons.typescript,
+    cts: fileIcons.typescript,
+    tsx: fileIcons.reactTs,
+    py: fileIcons.python,
+    go: fileIcons.go,
+    rs: fileIcons.rust,
+    java: fileIcons.java,
+    kt: fileIcons.kotlin,
+    kts: fileIcons.kotlin,
+    c: fileIcons.c,
+    h: fileIcons.c,
+    cc: fileIcons.cpp,
+    cpp: fileIcons.cpp,
+    hpp: fileIcons.cpp,
+    cs: fileIcons.csharp,
+    rb: fileIcons.ruby,
+    php: fileIcons.php,
+    swift: fileIcons.swift,
+    lua: fileIcons.lua,
+    vue: fileIcons.vue,
+    svelte: fileIcons.svelte,
+    astro: fileIcons.astro,
+    dart: fileIcons.dart,
+    scala: fileIcons.scala,
+    r: fileIcons.r,
+    matlab: fileIcons.matlab,
+    m: fileIcons.matlab,
+    ttf: fileIcons.font,
+    otf: fileIcons.font,
+    woff: fileIcons.font,
+    woff2: fileIcons.font,
+    eot: fileIcons.font,
+    pem: fileIcons.key,
+    crt: fileIcons.cert,
+    cer: fileIcons.cert,
+    p12: fileIcons.cert,
+    pfx: fileIcons.cert,
+    diff: fileIcons.diff,
+    patch: fileIcons.patch,
+    zip: fileIcons.zip,
+    rar: fileIcons.zip,
+    '7z': fileIcons.zip,
+    tar: fileIcons.zip,
+    gz: fileIcons.zip,
+    bz2: fileIcons.zip,
+    xz: fileIcons.zip,
+    mp4: fileIcons.video,
+    mov: fileIcons.video,
+    m4v: fileIcons.video,
+    webm: fileIcons.video,
+    mkv: fileIcons.video,
+    avi: fileIcons.video,
+    mpeg: fileIcons.video,
+    mpg: fileIcons.video,
+    mp3: fileIcons.audio,
+    wav: fileIcons.audio,
+    flac: fileIcons.audio,
+    ogg: fileIcons.audio,
+    m4a: fileIcons.audio,
+    aac: fileIcons.audio,
+    opus: fileIcons.audio,
+    svg: fileIcons.image,
+    png: fileIcons.image,
+    jpg: fileIcons.image,
+    jpeg: fileIcons.image,
+    tif: fileIcons.image,
+    tiff: fileIcons.image,
+    heic: fileIcons.image,
+    heif: fileIcons.image,
+    gif: fileIcons.image,
+    webp: fileIcons.image,
+    bmp: fileIcons.image,
+    ico: fileIcons.image,
+    avif: fileIcons.image,
+};
+
+const specialVisuals: Record<string, string> = {
+    dockerfile: fileIcons.docker,
+    containerfile: fileIcons.docker,
+    makefile: fileIcons.config,
+    'cmakelists.txt': fileIcons.cmake,
+    '.env': fileIcons.dotenv,
+    '.gitignore': fileIcons.git,
+    '.gitattributes': fileIcons.git,
+    license: fileIcons.license,
+    readme: fileIcons.readme,
+    'package.json': fileIcons.npm,
+    'package-lock.json': fileIcons.npm,
+    'pnpm-lock.yaml': fileIcons.pnpm,
+    'pnpm-workspace.yaml': fileIcons.pnpm,
+    'yarn.lock': fileIcons.yarn,
+    'bun.lock': fileIcons.bun,
+    'bun.lockb': fileIcons.bun,
+};
+
+const defaultVisual = 'i-catppuccin-file';
+
+function extensionOf(name: string): string {
+    const index = name.lastIndexOf('.');
+    return index > 0 ? name.slice(index + 1).toLowerCase() : '';
+}
+
+function fileVisual(item: AttachmentUploadItem): string {
+    if (item.kind === 'link') return fileIcons.url;
+    if (item.kind === 'audio') return fileIcons.audio;
+    if (item.kind === 'image') return fileIcons.image;
+    const basename = item.name.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+    const extension = extensionOf(item.name);
+    return specialVisuals[basename] ?? fileTypeVisuals[extension] ?? defaultVisual;
+}
+
+function AttachmentIcon({ item, inline }: { item: AttachmentUploadItem; inline?: boolean }) {
+    return <span aria-hidden="true" className={cn(fileVisual(item), 'shrink-0', inline ? 'text-[2.25rem]' : 'text-xl')} />;
 }
 
 function imageSource(item: AttachmentUploadItem) {
@@ -304,23 +567,27 @@ function ImageThumbnail({
     layoutId,
     onPreview,
     reduce,
+    inline,
     t,
 }: {
     item: AttachmentUploadItem;
     layoutId?: string;
-    onPreview: (item: AttachmentUploadItem) => void;
+    onPreview?: (item: AttachmentUploadItem) => void;
     reduce: boolean;
+    inline?: boolean;
     t: Translate;
 }) {
-    const src = imageSource(item);
+    const src = onPreview ? imageSource(item) : item.previewUrl;
 
     if (!src) {
-        return (
-            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                <FileImage className="size-4" />
-            </span>
-        );
+        return <span aria-hidden="true" className={cn(fileIcons.image, 'shrink-0', inline ? 'text-[2.25rem]' : 'text-xl')} />;
     }
+
+    const thumbnailClassName = cn(
+        'relative shrink-0 overflow-hidden bg-muted ring-1 ring-border/70',
+        inline ? 'size-14 rounded-[16px]' : 'size-9 rounded-[10px]',
+    );
+    if (!onPreview) return <img src={src} alt="" className={cn(thumbnailClassName, 'object-cover')} />;
 
     return (
         <Tooltip
@@ -345,7 +612,10 @@ function ImageThumbnail({
                 }}
                 whileTap={reduce ? undefined : { scale: 0.94 }}
                 transition={SPRING_PRESS}
-                className="group/image relative size-9 shrink-0 overflow-hidden rounded-[10px] bg-muted outline-none ring-1 ring-border/70 focus-visible:ring-2 focus-visible:ring-ring">
+                className={cn(
+                    thumbnailClassName,
+                    'group/image outline-none transition-shadow duration-200 focus-visible:ring-2 focus-visible:ring-ring',
+                )}>
                 {/* biome-ignore lint/performance/noImgElement: Motion layout requires the image element and portable blob URLs. */}
                 <motion.img
                     layoutId={layoutId}
@@ -480,6 +750,8 @@ function AttachmentRow({
     onRemove,
     onRetry,
     reduce,
+    inline,
+    readOnly,
     className,
     t,
 }: {
@@ -492,10 +764,12 @@ function AttachmentRow({
     arrivalIndex: number;
     imageLayoutId?: string;
     onAudioToggle?: (item: AttachmentUploadItem) => void;
-    onImagePreview: (item: AttachmentUploadItem) => void;
+    onImagePreview?: (item: AttachmentUploadItem) => void;
     onRemove: (item: AttachmentUploadItem) => void;
     onRetry?: (item: AttachmentUploadItem) => void;
     reduce: boolean;
+    inline?: boolean;
+    readOnly: boolean;
     className?: string;
     t: Translate;
 }) {
@@ -547,19 +821,32 @@ function AttachmentRow({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reduce ? undefined : { opacity: 0, y: -4 }}
             transition={rowTransition}
-            className={cn('flex min-h-14 items-center gap-1 rounded-2xl bg-muted/70 p-1', className)}>
-            <div className="relative isolate flex min-w-0 flex-1 items-center gap-3 self-stretch overflow-hidden rounded-xl bg-background px-2 py-1">
+            className={cn(
+                'flex min-h-14 list-none items-center gap-1 rounded-2xl bg-muted/70 p-1',
+                inline && 'h-[72px] w-52 shrink-0 snap-start transition-shadow duration-200 hover:shadow-[0_2px_10px_rgba(15,23,42,0.08)]',
+                className,
+            )}>
+            <div
+                className={cn(
+                    'relative isolate flex min-w-0 flex-1 items-center self-stretch overflow-hidden rounded-xl bg-background',
+                    inline ? 'gap-2.5 px-2.5 py-1.5' : 'gap-3 px-2 py-1',
+                )}>
                 {failed ? <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-destructive/10" /> : null}
 
                 {item.kind === 'image' ? (
-                    <ImageThumbnail item={item} layoutId={imageLayoutId} onPreview={onImagePreview} reduce={reduce} t={t} />
+                    <ImageThumbnail
+                        item={item}
+                        layoutId={imageLayoutId}
+                        onPreview={onImagePreview}
+                        reduce={reduce}
+                        inline={inline}
+                        t={t}
+                    />
                 ) : (
-                    <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center text-muted-foreground">
-                        <AttachmentIcon kind={item.kind} />
-                    </span>
+                    <AttachmentIcon item={item} inline={inline} />
                 )}
 
-                {item.kind === 'audio' ? (
+                {item.kind === 'audio' && !readOnly ? (
                     <>
                         <span className="w-9 shrink-0 text-xs tabular-nums text-muted-foreground">{formatDuration(item.currentTime)}</span>
                         <span aria-hidden="true" className="flex h-11 min-w-0 flex-1 items-center gap-[3px] overflow-hidden">
@@ -613,10 +900,16 @@ function AttachmentRow({
                             <span className="block truncate text-sm font-medium text-foreground">{item.name}</span>
                             {failed ? (
                                 <span className="block truncate text-[11px] text-destructive">{item.error ?? t('uploadFailed')}</span>
+                            ) : inline ? (
+                                <span className="block truncate text-[11px] leading-4 text-muted-foreground">
+                                    {item.kind === 'link' ? t('web') : size}
+                                </span>
                             ) : null}
                         </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">{item.kind === 'link' ? t('web') : size}</span>
-                        {item.kind === 'link' && item.href ? (
+                        {inline ? null : (
+                            <span className="shrink-0 text-xs text-muted-foreground">{item.kind === 'link' ? t('web') : size}</span>
+                        )}
+                        {!readOnly && item.kind === 'link' && item.href ? (
                             <a
                                 href={item.href}
                                 target="_blank"
@@ -638,7 +931,7 @@ function AttachmentRow({
                 )}
             </div>
 
-            <RowAction
+            {!readOnly && <RowAction
                 label={item.name}
                 onClick={() => {
                     if (actionState === 'failed') {
@@ -651,12 +944,12 @@ function AttachmentRow({
                 retryable={onRetry !== undefined}
                 reduce={reduce}
                 t={t}
-            />
+            />}
         </motion.li>
     );
 }
 
-export function AttachmentUpload({
+export const AttachmentUpload = forwardRef<AttachmentUploadHandle, AttachmentUploadProps>(function AttachmentUpload({
     value,
     defaultValue,
     onValueChange,
@@ -671,13 +964,16 @@ export function AttachmentUpload({
     maxFiles = 12,
     maxFileSize = DEFAULT_MAX_FILE_SIZE,
     disabled = false,
+    readOnly = false,
+    variant = 'default',
     title,
     description,
     attachmentsLabel,
     labels,
     className,
     classNames,
-}: AttachmentUploadProps) {
+}, ref) {
+    const inline = variant === 'inline';
     const t = useMessages('attachmentUpload', attachmentUploadMessages, labels);
     const { locale } = useLocale();
     const inputId = useId();
@@ -722,7 +1018,7 @@ export function AttachmentUpload({
 
     const addFiles = useCallback(
         (incomingFiles: File[]) => {
-            if (disabled || incomingFiles.length === 0) return;
+            if (readOnly || disabled || incomingFiles.length === 0) return;
 
             const availableSlots = Math.max(0, maxFiles - items.length);
             if (availableSlots === 0) {
@@ -759,6 +1055,8 @@ export function AttachmentUpload({
 
             if (added.length === 0) return;
             setItems([...items, ...added]);
+            // 内嵌输入框的附件是本地文件，没有上传过程：立刻显示移除按钮。
+            if (inline) return;
             const addedIds = added.map((item) => item.id);
             setUploadingIds((current) => new Set([...current, ...addedIds]));
             scheduleLifecycle(
@@ -781,7 +1079,7 @@ export function AttachmentUpload({
             );
             onFilesAdded?.(added, accepted);
         },
-        [disabled, items, maxFileSize, maxFiles, multiple, onFilesAdded, onFilesRejected, reduce, scheduleLifecycle, setItems],
+        [readOnly, disabled, inline, items, maxFileSize, maxFiles, multiple, onFilesAdded, onFilesRejected, reduce, scheduleLifecycle, setItems],
     );
 
     const finalizeRemove = useCallback(
@@ -810,7 +1108,13 @@ export function AttachmentUpload({
 
     const requestRemove = useCallback(
         (item: AttachmentUploadItem) => {
-            if (removingIds.has(item.id)) return;
+            if (readOnly || removingIds.has(item.id)) return;
+            // 内嵌输入框的队列不做延迟移除：点击移除后必须立刻从待发送队列消失，
+            // 退出动画交给 AnimatePresence 的 exit。
+            if (inline) {
+                finalizeRemove(item);
+                return;
+            }
 
             setRemovingIds((current) => new Set(current).add(item.id));
             scheduleLifecycle(
@@ -825,7 +1129,7 @@ export function AttachmentUpload({
                 reduce ? 140 : REMOVE_PENDING_MS,
             );
         },
-        [finalizeRemove, reduce, removingIds, scheduleLifecycle],
+        [finalizeRemove, inline, readOnly, reduce, removingIds, scheduleLifecycle],
     );
 
     const resetDrag = useCallback(() => {
@@ -834,11 +1138,26 @@ export function AttachmentUpload({
     }, []);
     const closePreview = useCallback(() => setPreviewItem(null), []);
 
+    const clear = useCallback(() => {
+        if (readOnly) return;
+        for (const url of ownedUrlsRef.current) URL.revokeObjectURL(url);
+        ownedUrlsRef.current.clear();
+        for (const timer of lifecycleTimersRef.current) clearTimeout(timer);
+        lifecycleTimersRef.current.clear();
+        setPreviewItem(null);
+        setUploadingIds(new Set());
+        setUploadCompleteIds(new Set());
+        setRemovingIds(new Set());
+        setItems([]);
+    }, [readOnly, setItems]);
+
+    useImperativeHandle(ref, () => ({ open: () => inputRef.current?.click(), addFiles, clear }), [addFiles, clear]);
+
     useEffect(() => {
-        if (previewItem && !items.some((item) => item.id === previewItem.id)) {
+        if (previewItem && (readOnly || !items.some((item) => item.id === previewItem.id))) {
             setPreviewItem(null);
         }
-    }, [items, previewItem]);
+    }, [items, previewItem, readOnly]);
 
     const uploadOrder = Array.from(uploadingIds);
     const previewLayoutId = previewItem ? `attachment-image-${previewItem.id}` : undefined;
@@ -846,7 +1165,7 @@ export function AttachmentUpload({
     return (
         <LayoutGroup id={inputId}>
             <div className={cn('w-full', className)}>
-                <input
+                {!readOnly && <input
                     ref={inputRef}
                     id={inputId}
                     type="file"
@@ -860,8 +1179,9 @@ export function AttachmentUpload({
                         addFiles(Array.from(event.currentTarget.files ?? []));
                         event.currentTarget.value = '';
                     }}
-                />
+                />}
 
+                {inline || readOnly ? null : (
                 <motion.button
                     type="button"
                     disabled={disabled || maxReached}
@@ -929,15 +1249,25 @@ export function AttachmentUpload({
                             : (description ?? t('description', { size: formatMaxSize(maxFileSize, locale) }))}
                     </span>
                 </motion.button>
+                )}
 
                 {items.length > 0 ? (
-                    <section className="mt-8" aria-labelledby={`${inputId}-attachments`}>
-                        <h3 id={`${inputId}-attachments`} className="text-sm font-semibold text-foreground">
-                            {attachmentsLabel ?? t('attachments')}
-                        </h3>
+                    <section className={inline ? '' : 'mt-8'} aria-labelledby={inline ? undefined : `${inputId}-attachments`}>
+                        {inline ? null : (
+                            <h3 id={`${inputId}-attachments`} className="text-sm font-semibold text-foreground">
+                                {attachmentsLabel ?? t('attachments')}
+                            </h3>
+                        )}
 
                         {items.length > 0 ? (
-                            <ul className={cn('mt-3 space-y-2', classNames?.list)}>
+                            <ul
+                                className={cn(
+                                    'list-none',
+                                    inline
+                                        ? 'flex snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                                        : 'mt-3 space-y-2',
+                                    classNames?.list,
+                                )}>
                                 <AnimatePresence initial={uploadOrder.length > 0}>
                                     {items.map((item) => (
                                         <AttachmentRow
@@ -951,10 +1281,12 @@ export function AttachmentUpload({
                                             arrivalIndex={uploadOrder.indexOf(item.id)}
                                             imageLayoutId={reduce ? undefined : `attachment-image-${item.id}`}
                                             onAudioToggle={onAudioToggle}
-                                            onImagePreview={setPreviewItem}
+                                            onImagePreview={readOnly ? undefined : setPreviewItem}
                                             onRemove={requestRemove}
                                             onRetry={onRetry}
                                             reduce={reduce}
+                                            inline={inline}
+                                            readOnly={readOnly}
                                             className={classNames?.row}
                                             t={t}
                                         />
@@ -965,14 +1297,14 @@ export function AttachmentUpload({
                     </section>
                 ) : null}
 
-                <ImagePreviewDialog
+                {!readOnly && <ImagePreviewDialog
                     item={previewItem}
                     layoutId={reduce ? undefined : previewLayoutId}
                     onClose={closePreview}
                     reduce={reduce}
                     t={t}
-                />
+                />}
             </div>
         </LayoutGroup>
     );
-}
+});

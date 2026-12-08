@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExtern
 import { useTranslation } from 'react-i18next';
 import {
     ChatArtifact,
+    type ChatPrompt,
     ChatInput,
     ChatSession,
     type ChatSourceFactory,
@@ -10,10 +11,11 @@ import {
     connectDesktopChat,
     hasInitialPrompt,
     isLatestRunResumable,
-    takeInitialPrompt,
+    prepareUserPrompt,
+    takeInitialPromptPayload,
     useChat,
 } from '@/features/chat';
-import { isDesktop } from '@/shared/lib/ipc.ts';
+import { desktop, isDesktop } from '@/shared/lib/ipc.ts';
 
 export function ChatView({ session, createSource }: { session: string; createSource?: ChatSourceFactory }) {
     if (isDesktop && !createSource) return <DesktopChatView key={session} session={session} />;
@@ -21,21 +23,21 @@ export function ChatView({ session, createSource }: { session: string; createSou
     return <SourceChatView session={session} createSource={createSource} />;
 }
 
-export function NewChatView({ focusRequest, onCreate }: { focusRequest?: string; onCreate: (originalInput: string) => Promise<void> }) {
+export function NewChatView({ focusRequest, onCreate }: { focusRequest?: string; onCreate: (prompt: ChatPrompt) => Promise<void> }) {
     const { t } = useTranslation();
     const [error, setError] = useState<string>();
 
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                <h2 className="mx-auto my-auto w-full max-w-3xl px-4 py-8 text-center text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                <h2 className="mx-auto my-auto w-full max-w-3xl px-4 py-8 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
                     {t('chat.welcome')}
                 </h2>
             </div>
             {error && <ChatError message={t('chat.newSessionError', { error })} />}
             <ChatInput
                 focusRequest={focusRequest}
-                onSend={(_prompt, originalInput) => onCreate(originalInput)}
+                onSend={onCreate}
                 onError={(cause) => setError(cause === undefined ? undefined : cause instanceof Error ? cause.message : String(cause))}
             />
         </div>
@@ -48,7 +50,10 @@ function SourceChatView({ session, createSource }: { session: string; createSour
         <ChatLayout state={chat.state}>
             <ChatInput
                 busy={chat.state.status === 'running'}
-                onSend={(prompt) => void chat.run((receive, signal) => createSource(prompt, session)(receive, signal))}
+                onSend={async (input) => {
+                    const prompt = await prepareUserPrompt(input.draft, input.attachments);
+                    void chat.run((receive, signal) => createSource(prompt, session)(receive, signal));
+                }}
                 onStop={chat.stop}
             />
         </ChatLayout>
@@ -69,11 +74,11 @@ function DesktopChatView({ session }: { session: string }) {
         const current = connectDesktopChat(chat, session, reportError);
         const lifetime = new AbortController();
         connection.current = current;
-        void takeInitialPrompt(session, current.ready, lifetime.signal)
-            .then(async (prompt) => {
+        void takeInitialPromptPayload(session, current.ready, lifetime.signal)
+            .then(async (initial) => {
                 if (lifetime.signal.aborted) return;
                 try {
-                    if (prompt !== undefined) await current.send(prompt);
+                    if (initial !== undefined) await current.send(initial.prompt, undefined, undefined, initial.attachments, true);
                 } finally {
                     if (!lifetime.signal.aborted) setStarting(false);
                 }
@@ -91,15 +96,16 @@ function DesktopChatView({ session }: { session: string }) {
     return (
         <ChatLayout state={state} error={error && `聊天服务错误：${error}`}>
             <ChatInput
+                sessionId={session}
                 busy={state.status === 'running'}
                 allowWhileBusy
                 disabled={starting}
-                saveLongInput
                 contextWindow={state.contextWindow}
                 usage={state.contextUsage?.usage}
-                onSend={async (prompt, _originalInput, mode, selection) =>
-                    (await connection.current?.send(prompt, mode, selection)) ?? false
-                }
+                onSend={async (input, mode, selection) => {
+                    const prompt = await prepareUserPrompt(input.draft, input.attachments, desktop.textFile.write);
+                    return (await connection.current?.send(prompt, mode, selection, input.attachments)) ?? false;
+                }}
                 showResume={isLatestRunResumable(state)}
                 onResume={
                     state.canResume

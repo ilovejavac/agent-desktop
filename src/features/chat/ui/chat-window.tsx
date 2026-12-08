@@ -14,11 +14,15 @@ import {
 import { StreamingResponse } from '@/shared/ui/agents/streaming-response.tsx';
 import { ToolResult } from '@/shared/ui/agents/tool-result.tsx';
 import { AnimatedBadge, type AnimatedBadgeStatus } from '@/shared/ui/motion/animated-badge.tsx';
+import { AttachmentUpload, type AttachmentUploadKind } from '@/shared/ui/motion/attachment-upload.tsx';
 import type { ChatActivity, ChatBlock, ChatCompaction, ChatMessage, ChatRun, ChatState, ChatTextBlock } from '../model/types.ts';
 import { activityLabel, activityPhrases } from '../model/activity.ts';
+import { chatDraftText, parseChatSkillReferences } from '../model/draft.ts';
 import { inputAttachmentFilename } from '../model/input-attachment.ts';
 import { hasAssistantText } from '../model/run-output.ts';
+import { parseUserPrompt } from '../model/user-prompt.ts';
 import { ChatMarkdown } from './chat-markdown.tsx';
+import { ChatSkillChip } from './chat-skill-chip.tsx';
 import { ChatToolGroup, groupConsecutiveTools, type ToolGroups, toolTitle } from './chat-tool-group.tsx';
 
 const messageImageLabel = '消息图片';
@@ -82,20 +86,41 @@ function ChatContentBlock({ block, showActions = false }: { block: ChatBlock; sh
 }
 
 const textOf = (message: ChatMessage) => message.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('');
+const userTextOf = (message: ChatMessage) => message.originalText ?? textOf(message);
+
+function attachmentKind(name: string): AttachmentUploadKind {
+    if (/\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i.test(name)) return 'image';
+    if (/\.(?:aac|aiff?|flac|m4a|mid|midi|mp3|oga|ogg|opus|wav|wma)$/i.test(name)) return 'audio';
+    return 'file';
+}
 
 function userNavigationLabel(messages: ChatMessage[]): string | undefined {
     for (const message of messages) {
         if (message.role !== 'user') continue;
-        const text = textOf(message).trim();
-        if (text) return inputAttachmentFilename(text) ?? text;
+        const parsed = parseUserPrompt(userTextOf(message));
+        const text = parsed.text.trim();
+        if (text) return inputAttachmentFilename(text) ?? chatDraftText(parseChatSkillReferences(text));
+        const first = parsed.attachments[0];
+        if (first) return parsed.attachments.length === 1 ? first.name : `${first.name} 等 ${parsed.attachments.length} 个附件`;
         if (message.blocks.some((block) => block.type === 'image')) return messageImageLabel;
     }
 }
 
-function ChatUserContent({ message }: { message: ChatMessage }) {
-    const text = textOf(message);
+function ChatUserContent({ text }: { text: string }) {
     const filename = inputAttachmentFilename(text);
-    if (!filename) return <div className="whitespace-pre-wrap break-words">{text}</div>;
+    if (!filename) {
+        return (
+            <div className="whitespace-pre-wrap break-words">
+                {parseChatSkillReferences(text).map((part, index) =>
+                    typeof part === 'string' ? (
+                        <Fragment key={index}>{part}</Fragment>
+                    ) : (
+                        <ChatSkillChip key={index} name={part.name} />
+                    ),
+                )}
+            </div>
+        );
+    }
     return (
         <div className="flex min-w-0 items-start gap-2" title={text}>
             <FileText aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
@@ -108,18 +133,33 @@ function ChatUserContent({ message }: { message: ChatMessage }) {
 }
 
 function ChatMessageRow({ message, toolGroups, actionBlock }: { message: ChatMessage; toolGroups?: ToolGroups; actionBlock?: ChatBlock }) {
+    const parsed = message.role === 'user' ? parseUserPrompt(userTextOf(message)) : undefined;
     return (
         <Message from={message.role === 'user' ? 'user' : 'assistant'} data-turn={message.turn}>
             <MessageContent className="min-w-0 w-full">
-                {message.role === 'user' ? (
+                {parsed ? (
                     <MessageBubble variant="soft">
                         <MessageBubbleContent>
-                            <ChatUserContent message={message} />
-                            {message.blocks
-                                .filter((block) => block.type === 'image')
-                                .map((block) => (
-                                    <ChatContentBlock key={block.index} block={block} />
-                                ))}
+                            {parsed.attachments.length > 0 ? (
+                                <AttachmentUpload
+                                    variant="inline"
+                                    readOnly
+                                    className={parsed.text ? 'mb-2' : undefined}
+                                    value={parsed.attachments.map(({ name, path }, index) => ({
+                                        id: `${index}:${name}`,
+                                        name,
+                                        href: path,
+                                        kind: attachmentKind(name),
+                                    }))}
+                                />
+                            ) : message.blocks.some((block) => block.type === 'image') ? (
+                                <div className={parsed.text ? 'mb-2' : undefined}>
+                                    {message.blocks.filter((block) => block.type === 'image').map((block) => (
+                                        <ChatContentBlock key={block.index} block={block} />
+                                    ))}
+                                </div>
+                            ) : null}
+                            {parsed.text && <ChatUserContent text={parsed.text} />}
                         </MessageBubbleContent>
                     </MessageBubble>
                 ) : (

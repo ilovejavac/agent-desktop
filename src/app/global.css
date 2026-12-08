@@ -151,3 +151,102 @@ body {
 
 /* marquee 组件的 @keyframes 由 UnoCSS 生成（见 uno.theme.ts 的 theme.animation.keyframes），
    不要再在这里手写一份。 */
+
+/* 思考档位强调色：金色 / 绯红按明暗底切换，棱彩保持冷色流动。 */
+.tft-gold,
+.tft-red,
+.tft-diamond {
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.tft-gold {
+    background-image: linear-gradient(100deg, #9a6314 0%, #c88a2b 34%, #dfa84a 58%, #b07219 100%);
+}
+
+.dark .tft-gold {
+    background-image: linear-gradient(100deg, #c88a2b 0%, #e5b45b 38%, #f0ca7d 58%, #ce9233 100%);
+}
+
+.tft-red {
+    background-image: linear-gradient(100deg, #9f1239 0%, #d9234b 40%, #e85545 72%, #b91c3c 100%);
+    background-size: 150% auto;
+}
+
+.dark .tft-red {
+    background-image: linear-gradient(100deg, #d4264e 0%, #f04d64 42%, #f47458 72%, #dc2f55 100%);
+}
+
+.tft-diamond {
+    background-image: linear-gradient(120deg, #0284c7 0%, #38bdf8 24%, #818cf8 50%, #c084fc 74%, #06b6d4 100%);
+    background-size: 220% auto;
+    filter: drop-shadow(0 1px 6px rgba(56, 189, 248, 0.18));
+}
+
+/* 思考内联滑杆：轨道、填充、刻度和圆形拇指共用档位强调色。 */
+.thinking-slider-neutral {
+    --thinking-slider-color: #737982;
+}
+
+.thinking-slider-high {
+    --thinking-slider-color: #339cff;
+}
+
+.thinking-slider-gold {
+    --thinking-slider-color: #c88a2b;
+}
+
+.thinking-slider-red {
+    --thinking-slider-color: #d4264e;
+}
+
+.thinking-slider-ultra {
+    --thinking-slider-color: #818cf8;
+}
+
+.thinking-inline-slider > div[aria-hidden='true']:first-child > div {
+    background-color: var(--thinking-slider-color);
+}
+
+.thinking-slider-gold > div[aria-hidden='true']:first-child > div {
+    background-image: linear-gradient(100deg, #c88a2b 0%, #e5b45b 38%, #f0ca7d 58%, #ce9233 100%);
+}
+
+.thinking-slider-red > div[aria-hidden='true']:first-child > div {
+    background-image: linear-gradient(100deg, #d4264e 0%, #f04d64 42%, #f47458 72%, #dc2f55 100%);
+    background-size: 150% auto;
+}
+
+.thinking-slider-ultra > div[aria-hidden='true']:first-child > div {
+    background-image: linear-gradient(120deg, #0284c7 0%, #38bdf8 24%, #818cf8 50%, #c084fc 74%, #06b6d4 100%);
+    background-size: 220% auto;
+}
+
+.thinking-inline-slider > div[aria-hidden='true']:nth-child(2) > span.rounded-full {
+    background-color: rgb(0 0 0 / 22%);
+}
+
+.dark .thinking-inline-slider > div[aria-hidden='true']:nth-child(2) > span.rounded-full {
+    background-color: rgb(255 255 255 / 24%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .tft-red,
+    .tft-diamond,
+    .thinking-slider-red > div[aria-hidden='true']:first-child > div,
+    .thinking-slider-ultra > div[aria-hidden='true']:first-child > div {
+        animation: tft-flow 9s ease-in-out infinite;
+    }
+}
+
+@keyframes tft-flow {
+    0%,
+    100% {
+        background-position: 0% 50%;
+    }
+
+    50% {
+        background-position: 100% 50%;
+    }
+}

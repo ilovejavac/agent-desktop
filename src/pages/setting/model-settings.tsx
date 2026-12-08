@@ -13,6 +13,7 @@ import { capturePointer, releasePointer, TOUCH_GESTURE_CLASS } from '@/lib/touch
 type ModelDraft = Omit<ModelProfileInput, 'apiKey'> & { apiKey: string };
 
 const contextWindowPresets = [128_000, 200_000, 256_000, 400_000, 512_000, 1_000_000];
+const contextWindowFloor = 128_000;
 const contextWindowMagnetRadius = 8_000;
 
 const protocols: TurnProtocol[] = [
@@ -570,7 +571,7 @@ export function ModelSettings() {
                                     <ContextWindowSlider
                                         ariaLabel={t('common.contextWindow')}
                                         value={draft.contextWindow}
-                                        min={1}
+                                        min={Math.min(contextWindowFloor, contextWindowLimit)}
                                         max={contextWindowLimit}
                                         onValueChange={updateContextWindow}
                                     />

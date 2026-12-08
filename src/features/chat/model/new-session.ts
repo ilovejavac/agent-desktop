@@ -1,10 +1,17 @@
-import { desktop, isDesktop } from '@/shared/lib/ipc.ts';
+import { desktop, events, isDesktop } from '@/shared/lib/ipc.ts';
 import type { SessionStore } from '~/service/session/session.model.ts';
-import { prepareChatPrompt } from './input-attachment.ts';
+import type { ChatAttachmentInput } from '~/service/chat/chatRuntime.events.ts';
+import { chatDraftText, type ChatDraft, type ChatPrompt } from './draft.ts';
+import { prepareUserPrompt } from './user-prompt.ts';
 
 // Keep the initial message out of browser history so refresh/back never resends it.
-const initialPrompts = new Map<string, Promise<string>>();
+type InitialPrompt = { prompt: string; attachments: ChatAttachmentInput[] };
+const initialPrompts = new Map<string, Promise<InitialPrompt>>();
 type SessionEntry = Pick<SessionStore, 'id' | 'title'>;
+
+function isChatPrompt(input: string | ChatDraft | ChatPrompt): input is ChatPrompt {
+    return typeof input === 'object' && input !== null && !Array.isArray(input) && 'draft' in input;
+}
 
 const pendingSessions = new Map<string, SessionEntry>();
 let storedSessions: readonly SessionEntry[] = [];
@@ -12,6 +19,7 @@ let snapshot = { sessions: storedSessions, loaded: false, error: false };
 let revision = 0;
 const sessionChanges = new EventTarget();
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+let subscribedToTitles = false;
 
 export function subscribeChatSessionChanges(listener: () => void): () => void {
     sessionChanges.addEventListener('change', listener);
@@ -29,6 +37,21 @@ function publishSessions(error = snapshot.error, loaded = snapshot.loaded): void
         error,
     };
     sessionChanges.dispatchEvent(new Event('change'));
+}
+
+function applyChatSessionTitle(sessionId: string, title: string): void {
+    const pending = pendingSessions.get(sessionId);
+    if (pending) pendingSessions.set(sessionId, { ...pending, title });
+    const index = storedSessions.findIndex((session) => session.id === sessionId);
+    if (index >= 0) storedSessions = storedSessions.map((session) => (session.id === sessionId ? { ...session, title } : session));
+    if (pending || index >= 0) publishSessions();
+    else void refreshChatSessions();
+}
+
+function subscribeToSessionTitles(): void {
+    if (subscribedToTitles || !isDesktop) return;
+    subscribedToTitles = true;
+    events.chatRuntime.title(({ sessionId, title }) => applyChatSessionTitle(sessionId, title));
 }
 
 export async function refreshChatSessions(): Promise<void> {
@@ -56,31 +79,31 @@ export async function deleteChatSession(id: string): Promise<void> {
     publishSessions();
 }
 
-export function createChatSession(originalInput: string): string {
+export function createChatSession(input: string | ChatDraft | ChatPrompt): string {
     if (!isDesktop) throw new Error('NOT_DESKTOP');
+    subscribeToSessionTitles();
+    const draft: string | ChatDraft = isChatPrompt(input) ? input.draft : input;
+    const attachments: ChatAttachmentInput[] = isChatPrompt(input) ? input.attachments : [];
+    const originalInput = chatDraftText(draft);
+    // 会话表要求标题非空；仅附件消息用首个附件的原名做占位标题，AI 标题仍交给 Agent Core。
+    const titleSource = originalInput.trim() || attachments.find(({ name }) => name.trim())?.name.trim() || '附件';
     const id = crypto.randomUUID();
     let title = '';
     let count = 0;
-    for (const { segment } of segmenter.segment(originalInput.trim().replace(/\s+/g, ' '))) {
+    for (const { segment } of segmenter.segment(titleSource.trim().replace(/\s+/g, ' '))) {
         title += segment;
         if (++count === 30) break;
     }
     title = title.trimEnd();
     const entry = { id, title };
     pendingSessions.set(id, entry);
-    const prompt = desktop.session.create(entry).then(
+    const pendingPrompt = desktop.session.create(entry).then(
         () => {
             pendingSessions.delete(id);
             storedSessions = [entry, ...storedSessions.filter((session) => session.id !== id)];
             publishSessions();
             void refreshChatSessions();
-            void desktop.session
-                .generateTitle(id, title, originalInput.trimStart().slice(0, 2000))
-                .then((changed) => {
-                    if (changed) void refreshChatSessions();
-                })
-                .catch(() => {});
-            return prepareChatPrompt(originalInput, (text) => desktop.textFile.write(text));
+            return prepareUserPrompt(draft, attachments, desktop.textFile.write).then((prompt) => ({ prompt, attachments }));
         },
         (error: unknown) => {
             pendingSessions.delete(id);
@@ -88,8 +111,8 @@ export function createChatSession(originalInput: string): string {
             throw error;
         },
     );
-    initialPrompts.set(id, prompt);
-    void prompt.catch(() => {});
+    initialPrompts.set(id, pendingPrompt);
+    void pendingPrompt.catch(() => {});
     publishSessions();
     return id;
 }
@@ -98,11 +121,19 @@ export function hasInitialPrompt(id: string): boolean {
     return initialPrompts.has(id);
 }
 
-export async function takeInitialPrompt(id: string, ready: Promise<void>, signal: AbortSignal): Promise<string | undefined> {
+export async function takeInitialPromptPayload(
+    id: string,
+    ready: Promise<void>,
+    signal: AbortSignal,
+): Promise<InitialPrompt | undefined> {
     const pending = initialPrompts.get(id);
     if (!pending || signal.aborted) return;
-    const [prompt] = await Promise.all([pending, ready]);
+    const [payload] = await Promise.all([pending, ready]);
     if (signal.aborted || initialPrompts.get(id) !== pending) return;
     initialPrompts.delete(id);
-    return prompt;
+    return payload;
+}
+
+export async function takeInitialPrompt(id: string, ready: Promise<void>, signal: AbortSignal): Promise<string | undefined> {
+    return (await takeInitialPromptPayload(id, ready, signal))?.prompt;
 }

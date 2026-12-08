@@ -1,4 +1,9 @@
-import type { ChatRuntimeEvent, ChatRuntimeHistoryEvent, ChatRuntimeInputMode } from '~/service/chat/chatRuntime.events.ts';
+import type {
+    ChatAttachmentInput,
+    ChatRuntimeEvent,
+    ChatRuntimeHistoryEvent,
+    ChatRuntimeInputMode,
+} from '~/service/chat/chatRuntime.events.ts';
 import type { ModelSelection } from '~/service/model/model.model.ts';
 import { desktop, events, observeThreadConnection } from '@/shared/lib/ipc.ts';
 import { createChatState, reduceChatEvent, startChatRun } from './events.ts';
@@ -118,7 +123,29 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
         }
     });
 
-    const submit = async (prompt?: string, mode: ChatRuntimeInputMode = 'followup', selection?: ModelSelection) => {
+    const sendToRuntime = (
+        prompt: string,
+        mode: ChatRuntimeInputMode,
+        selection: ModelSelection | undefined,
+        attachments?: ChatAttachmentInput[],
+        title = false,
+    ) => {
+        if (attachments?.length) {
+            return title
+                ? desktop.chatRuntime.send(session, prompt, mode, selection, attachments, true)
+                : desktop.chatRuntime.send(session, prompt, mode, selection, attachments);
+        }
+        if (title) return desktop.chatRuntime.send(session, prompt, mode, selection, [], true);
+        return desktop.chatRuntime.send(session, prompt, mode, selection);
+    };
+
+    const submit = async (
+        prompt?: string,
+        mode: ChatRuntimeInputMode = 'followup',
+        selection?: ModelSelection,
+        attachments?: ChatAttachmentInput[],
+        title = false,
+    ) => {
         const current = generation;
         await ready;
         if (disposed || disconnected || current !== generation || (request && !request.runId)) return false;
@@ -139,11 +166,11 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
             }
         }
         if (state.status === 'running' || request?.runId) {
-            await desktop.chatRuntime.send(session, prompt, mode, selection);
+            await sendToRuntime(prompt, mode, selection, attachments);
             return true;
         }
         const requestId = crypto.randomUUID();
-        const admission = desktop.chatRuntime.send(session, prompt, mode, selection);
+        const admission = sendToRuntime(prompt, mode, selection, attachments, title);
         request = { requestId, prompt, startedAt: Date.now(), admission };
         publish();
         try {
@@ -161,7 +188,13 @@ export function connectDesktopChat(chat: ChatSession, session: string, onError: 
         get ready() {
             return ready;
         },
-        send: (prompt: string, mode?: ChatRuntimeInputMode, selection?: ModelSelection) => submit(prompt, mode, selection),
+        send: (
+            prompt: string,
+            mode?: ChatRuntimeInputMode,
+            selection?: ModelSelection,
+            attachments?: ChatAttachmentInput[],
+            title?: boolean,
+        ) => submit(prompt, mode, selection, attachments, title),
         resume: (selection?: ModelSelection) => submit(undefined, undefined, selection),
         async stop() {
             const active = request;

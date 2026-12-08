@@ -58,6 +58,11 @@ const messages: Messages = {
         modelSelector: { 'zh-CN': '模型', en: 'Model' },
         thinkingSelector: { 'zh-CN': '思考', en: 'Thinking' },
         modelRequired: { 'zh-CN': '请先在设置中添加 AI 模型配置。', en: 'Add an AI model profile in Settings before sending a message.' },
+        addAttachment: { 'zh-CN': '添加附件', en: 'Add attachments' },
+        commands: {
+            label: { 'zh-CN': '聊天命令', en: 'Chat commands' },
+            empty: { 'zh-CN': '没有匹配的命令', en: 'No matching commands' },
+        },
         contextMeter: {
             trigger: {
                 'zh-CN': '当前上下文用量 {used} / {limit} token（{percent}%）',

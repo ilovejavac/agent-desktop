@@ -279,6 +279,9 @@ export function reduceChatEvent(previous: ChatState, event: ChatRuntimeEvent): C
             const { messageId, role } = event.payload;
             const message = editMessage(state, run.id, messageId, role, turn?.index ?? 0, event.seq, event.timestamp);
             if (event.type === 'message.ended') {
+                if (event.payload.role === 'user' && event.payload.originalText !== undefined) {
+                    message.originalText = event.payload.originalText;
+                }
                 if (role === 'assistant' && event.payload.usage) {
                     message.usage = event.payload.usage;
                     updateContextUsage(state, event.payload.usage, event);

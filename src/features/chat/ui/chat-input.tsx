@@ -1,26 +1,34 @@
 import { BrainCircuit, Circle, Database } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ModelChooser, ModelSelection, ThinkingLevel } from '~/service/model/model.model.ts';
 import { desktop, isDesktop } from '@/shared/lib/ipc.ts';
 import { ContextMeter } from '@/shared/ui/agents/context-meter.tsx';
 import { PromptInput, type PromptInputProps } from '@/shared/ui/agents/prompt-input.tsx';
-import { ThinkingLevelLabel } from '@/shared/ui/agents/thinking-level-label.tsx';
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/shared/ui/motion/select.tsx';
-import type { ChatRuntimeInputMode } from '~/service/chat/chatRuntime.events.ts';
-import { prepareChatPrompt } from '../model/input-attachment.ts';
+import { ThinkingLevelLabel, thinkingLevelSliderClass } from '@/shared/ui/agents/thinking-level-label.tsx';
+import {
+    AttachmentUpload,
+    type AttachmentUploadHandle,
+    type AttachmentUploadItem,
+} from '@/shared/ui/motion/attachment-upload.tsx';
+import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/shared/ui/motion/popover-morph.tsx';
+import { InlineSlider } from '@/shared/ui/motion/range-slider-inline.tsx';
+import type { ChatAttachmentInput, ChatRuntimeInputMode } from '~/service/chat/chatRuntime.events.ts';
+import { resolveChatAttachment } from '../model/attachment.ts';
+import { chatDraftText, type ChatDraft, type ChatPrompt } from '../model/draft.ts';
 import type { ChatUsage } from '../model/types.ts';
+import { ChatDraftEditor } from './chat-draft-editor.tsx';
+import { readChatDraft } from './chat-draft-dom.ts';
 
 type ChatInputProps = Pick<PromptInputProps, 'disabled' | 'onStop'> & {
+    sessionId?: string;
     focusRequest?: string;
     busy?: boolean;
     allowWhileBusy?: boolean;
-    saveLongInput?: boolean;
     contextWindow?: number;
     usage?: ChatUsage;
     onSend: (
-        prompt: string,
-        originalInput: string,
+        prompt: ChatPrompt,
         mode: ChatRuntimeInputMode,
         selection?: ModelSelection,
     ) => void | Promise<void | boolean>;
@@ -113,10 +121,10 @@ const thinkingKeys: Record<ThinkingLevel, string> = {
 };
 
 export function ChatInput({
+    sessionId,
     focusRequest,
     busy = false,
     allowWhileBusy = false,
-    saveLongInput = false,
     contextWindow,
     usage,
     onSend,
@@ -127,26 +135,41 @@ export function ChatInput({
     onStop,
 }: ChatInputProps) {
     const { t } = useTranslation();
-    const [draft, setDraft] = useState('');
+    const [draft, setDraft] = useState<ChatDraft>([]);
+    const draftText = chatDraftText(draft);
     const [modelChooser, setModelChooser] = useState<ModelChooser>();
     const [selection, setSelection] = useState<ModelSelection>();
     const [modelLoaded, setModelLoaded] = useState(!isDesktop);
     const [submitting, setSubmitting] = useState(false);
     const inputContainer = useRef<HTMLDivElement>(null);
+    const editor = useRef<HTMLDivElement>(null);
     const focusedRequest = useRef<string>(undefined);
     const pending = useRef(false);
     const mounted = useRef(false);
     const selectionWrite = useRef<Promise<void>>(Promise.resolve());
     const onErrorRef = useRef(onError);
     onErrorRef.current = onError;
+    const reportCatalogError = useCallback((error: unknown) => onErrorRef.current?.(error), []);
+    const attachmentRef = useRef<AttachmentUploadHandle>(null);
+    const [attachmentItems, setAttachmentItems] = useState<AttachmentUploadItem[]>([]);
+    const attachmentItemsRef = useRef<AttachmentUploadItem[]>([]);
+    const updateAttachments = useCallback((items: AttachmentUploadItem[]) => {
+        attachmentItemsRef.current = items;
+        setAttachmentItems(items);
+    }, []);
+    const clearAttachments = useCallback(() => {
+        attachmentRef.current?.clear();
+        attachmentItemsRef.current = [];
+        setAttachmentItems([]);
+    }, []);
     const modelUnavailable = isDesktop && (!modelLoaded || !modelChooser?.choices.length);
-    const inputDisabled = disabled || submitting || modelUnavailable || (busy && !allowWhileBusy);
+    const inputDisabled = Boolean(disabled || submitting || modelUnavailable || (busy && !allowWhileBusy));
 
     useLayoutEffect(() => {
         if (!focusRequest || focusedRequest.current === focusRequest || inputDisabled) return;
-        const textarea = inputContainer.current?.querySelector('textarea');
-        if (!textarea) return;
-        textarea.focus({ preventScroll: true });
+        const control = editor.current ?? inputContainer.current?.querySelector('textarea');
+        if (!control) return;
+        control.focus({ preventScroll: true });
         focusedRequest.current = focusRequest;
     }, [focusRequest, inputDisabled]);
 
@@ -189,69 +212,118 @@ export function ChatInput({
         void write.catch((error) => onErrorRef.current?.(error));
     };
 
-    const runAction = async (action: () => Promise<void>) => {
+    const runAction = async <Result,>(action: () => Promise<Result>, lockComposer = true) => {
         if (pending.current) return;
         pending.current = true;
-        setSubmitting(true);
+        if (lockComposer) setSubmitting(true);
         onError?.();
         try {
-            await action();
+            return await action();
         } catch (error) {
             if (mounted.current) onError?.(error);
         } finally {
             pending.current = false;
-            if (mounted.current) setSubmitting(false);
+            if (lockComposer && mounted.current) setSubmitting(false);
         }
     };
 
-    const submit = (prompt: string) =>
-        runAction(async () => {
+    const resolveAttachment = useCallback(
+        (item: AttachmentUploadItem): Promise<ChatAttachmentInput> =>
+            resolveChatAttachment(item, {
+                getPathForFile: (file) => window.waliIpc?.getPathForFile?.(file),
+                save: (input) => desktop.attachment.save(input),
+            }),
+        [],
+    );
+
+    const submit = (submittedDraft: ChatDraft) => {
+        if (inputDisabled) return;
+        const hasText = chatDraftText(submittedDraft).trim().length > 0;
+        const items = attachmentItemsRef.current;
+        if (!hasText && items.length === 0) return;
+        return runAction(async () => {
             await selectionWrite.current;
-            const message = saveLongInput ? await prepareChatPrompt(draft, (text) => desktop.textFile.write(text)) : prompt;
             if (!mounted.current) return;
-            if ((await onSend(message, draft, busy && allowWhileBusy ? 'steer' : 'followup', selection)) !== false && mounted.current) {
-                setDraft('');
+            let attachments: ChatAttachmentInput[];
+            try {
+                attachments = await Promise.all(items.map(resolveAttachment));
+            } catch (error) {
+                onErrorRef.current?.(error);
+                return;
+            }
+            if (!mounted.current) return;
+            const accepted = await onSend(
+                { draft: submittedDraft, attachments },
+                busy && allowWhileBusy ? 'steer' : 'followup',
+                selection,
+            );
+            if (accepted !== false && mounted.current) {
+                editor.current?.replaceChildren();
+                setDraft([]);
+                clearAttachments();
             }
         });
+    };
 
     const selectedChoice = modelChooser?.choices.find((choice) => choice.modelId === selection?.modelId);
     const contextLimit = selectedChoice?.contextWindow ?? contextWindow;
     const modelOptions = modelChooser?.choices.map((choice) => ({ value: choice.modelId, label: choice.name }));
     const availableThinkingLevels = selectedChoice?.thinkingLevels?.length ? selectedChoice.thinkingLevels : thinkingLevels;
+    const selectedThinkingIndex = selection ? Math.max(0, availableThinkingLevels.indexOf(selection.thinkingLevel)) : 0;
     const thinkingControl = modelChooser && selection ? (
         availableThinkingLevels.length === 1 ? (
             <span
                 aria-label={`${t('chat.thinkingSelector')}: ${t(`common.${thinkingKeys[availableThinkingLevels[0]]}`)}`}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2 text-xs text-muted-foreground">
+                className="inline-flex h-8 w-[66px] shrink-0 items-center gap-1 rounded-xl px-2 text-xs text-muted-foreground">
                 <BrainCircuit aria-hidden="true" className="size-3.5 shrink-0" />
                 <ThinkingLevelLabel level={availableThinkingLevels[0]}>
                     {t(`common.${thinkingKeys[availableThinkingLevels[0]]}`)}
                 </ThinkingLevelLabel>
             </span>
         ) : (
-            <Select
-                value={selection.thinkingLevel}
-                disabled={disabled || busy}
-                onValueChange={(thinkingLevel) => changeSelection({ ...selection, thinkingLevel: thinkingLevel as ThinkingLevel })}
-                animated={false}
-                className="shrink-0">
-                <SelectTrigger className="h-8 w-auto rounded-xl border-0 bg-transparent px-2 py-0 text-xs hover:bg-muted focus-visible:ring-2">
-                    <span className="flex min-w-0 items-center gap-1.5">
+            <MorphPopover className="shrink-0">
+                <MorphPopoverTrigger>
+                    <button
+                        type="button"
+                        data-slot="thinking-selector"
+                        disabled={disabled || busy}
+                        aria-label={`${t('chat.thinkingSelector')}: ${t(`common.${thinkingKeys[selection.thinkingLevel]}`)}`}
+                        className="flex h-8 w-[66px] shrink-0 items-center gap-1 rounded-xl border-0 bg-transparent px-2 py-0 text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50">
                         <BrainCircuit aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="sr-only">{t('chat.thinkingSelector')}: </span>
                         <ThinkingLevelLabel level={selection.thinkingLevel} className="truncate">
                             {t(`common.${thinkingKeys[selection.thinkingLevel]}`)}
                         </ThinkingLevelLabel>
-                    </span>
-                </SelectTrigger>
-                <SelectContent className="w-40">
-                    {availableThinkingLevels.map((level) => (
-                        <SelectItem key={level} value={level}>
-                            <ThinkingLevelLabel level={level}>{t(`common.${thinkingKeys[level]}`)}</ThinkingLevelLabel>
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
+                    </button>
+                </MorphPopoverTrigger>
+                <MorphPopoverContent
+                    animation="pop"
+                    side="top"
+                    align="start"
+                    sideOffset={8}
+                    radius={16}
+                    className="w-[320px] p-2">
+                    <InlineSlider
+                        label={t('chat.thinkingSelector')}
+                        value={selectedThinkingIndex}
+                        min={0}
+                        max={availableThinkingLevels.length - 1}
+                        step={1}
+                        disabled={disabled || busy}
+                        aria-label={t('chat.thinkingSelector')}
+                        format={(index) => {
+                            const level = availableThinkingLevels[index];
+                            return level ? t(`common.${thinkingKeys[level]}`) : '';
+                        }}
+                        className={`thinking-inline-slider bg-[#e9e8e9] dark:bg-[#3f3f43] ${thinkingLevelSliderClass(selection.thinkingLevel)}`}
+                        onValueChange={(index) => {
+                            const level = availableThinkingLevels[index];
+                            if (level && level !== selection.thinkingLevel) {
+                                changeSelection({ ...selection, thinkingLevel: level });
+                            }
+                        }}
+                    />
+                </MorphPopoverContent>
+            </MorphPopover>
         )
     ) : undefined;
     return (
@@ -262,9 +334,44 @@ export function ChatInput({
                     placeholder="输入消息"
                     minRows={1.5}
                     className="rounded-[18px] border-[#dadce0] bg-white p-2.5 shadow-[0_1px_2px_rgba(60,64,67,0.08),0_1px_3px_rgba(60,64,67,0.06)] focus-within:border-[#dadce0] [&_textarea]:px-2 [&_textarea]:pt-1.5 [&_textarea]:text-sm [&_textarea]:leading-6 [&_textarea]:placeholder:text-[#70757a]"
-                    value={draft}
-                    onValueChange={setDraft}
-                    loading={allowWhileBusy ? busy && !draft.trim() : busy}
+                    value={draftText}
+                    onValueChange={(value) => setDraft(value ? [value] : [])}
+                    editor={isDesktop ? (
+                        <ChatDraftEditor
+                            editor={editor}
+                            value={draft}
+                            onChange={setDraft}
+                            onSubmit={submit}
+                            disabled={inputDisabled}
+                            sessionId={sessionId}
+                            onFiles={(files) => attachmentRef.current?.addFiles(files)}
+                            onError={reportCatalogError}
+                            executeCommand={(id) =>
+                                runAction(async () => {
+                                    await selectionWrite.current;
+                                    if (!mounted.current) return false;
+                                    await desktop.actions.execute(id, { sessionId, selection });
+                                    return true;
+                                }, false)
+                            }
+                            onCatalogError={reportCatalogError}
+                        />
+                    ) : undefined}
+                    attachmentPreview={
+                        <AttachmentUpload
+                            ref={attachmentRef}
+                            variant="inline"
+                            value={attachmentItems}
+                            onValueChange={updateAttachments}
+                            disabled={inputDisabled}
+                            className="mb-1.5"
+                        />
+                    }
+                    onAttach={() => attachmentRef.current?.open()}
+                    attachLabel={t('chat.addAttachment')}
+                    hasAttachments={attachmentItems.length > 0}
+                    onDropFiles={(files) => attachmentRef.current?.addFiles(files)}
+                    loading={allowWhileBusy ? busy && !draftText.trim() && attachmentItems.length === 0 : busy}
                     disabled={inputDisabled}
                     models={modelOptions}
                     model={selection?.modelId}
@@ -276,7 +383,7 @@ export function ChatInput({
                         changeSelection({ modelId, thinkingLevel });
                     }}
                     leadingAction={thinkingControl}
-                    onSubmit={submit}
+                    onSubmit={() => submit(editor.current ? readChatDraft(editor.current) : draft)}
                     onStop={onStop}
                     resumeAction={
                         showResume

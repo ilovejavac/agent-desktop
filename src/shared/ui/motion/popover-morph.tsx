@@ -250,6 +250,8 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
 // overdamped tail. A non-bouncing spring reaches its rest within 260 ms.
 const MORPH_ENTER = { type: 'spring', duration: 0.26, bounce: 0 } as const;
 const MORPH_EXIT = { duration: 0.2, ease: EASE_OUT } as const;
+const POP_ENTER = { duration: 0.2, ease: EASE_OUT } as const;
+const POP_EXIT = { duration: 0.12, ease: EASE_OUT } as const;
 
 // Keep the panel and content at their final size. An inset clip reveals the
 // nearest corner without scaling borders, shadows or keyboard-focus geometry.
@@ -262,6 +264,8 @@ function clipAt(side: Side, align: Align, radius: number, inset: number) {
 
 export interface MorphPopoverContentProps {
     children: ReactNode;
+    /** Panel entrance: clipped morph or a short whole-panel pop. Default "morph". */
+    animation?: 'morph' | 'pop';
     side?: Side;
     align?: Align;
     /** Gap between trigger and panel, in px. Default 8. */
@@ -296,6 +300,7 @@ export function MorphPopoverContent(props: MorphPopoverContentProps) {
 // an entrance at the previous session's coordinates before measuring this one.
 function MorphPopoverSurface({
     children,
+    animation = 'morph',
     side = 'bottom',
     align = 'end',
     sideOffset = 8,
@@ -335,6 +340,9 @@ function MorphPopoverSurface({
     const progress = useMotionValue(0);
     const clipPath = useTransform(progress, (p) => clipAt(resolvedSide, align, radius, 92 * (1 - p)));
     const surfaceOpacity = useTransform(progress, [0, 0.15], [0, 1]);
+    const popOpacity = useTransform(progress, [0, 1], [0, 1]);
+    const popScale = useTransform(progress, [0, 1], [0.94, 1]);
+    const popY = useTransform(progress, [0, 1], [resolvedSide === 'bottom' ? -6 : 6, 0]);
     // Reduced motion has no travel, so a short fade carries the whole entrance
     // and exit on its own.
     const fade = useMotionValue(reduce ? 0 : 1);
@@ -371,12 +379,18 @@ function MorphPopoverSurface({
             });
             return () => animation.stop();
         }
-        const animation = animate(progress, isPresent ? 1 : 0, {
-            ...(isPresent ? MORPH_ENTER : MORPH_EXIT),
+        const transition = animate(progress, isPresent ? 1 : 0, {
+            ...(animation === 'pop'
+                ? isPresent
+                    ? POP_ENTER
+                    : POP_EXIT
+                : isPresent
+                  ? MORPH_ENTER
+                  : MORPH_EXIT),
             onComplete: settle,
         });
-        return () => animation.stop();
-    }, [fade, progress, ready, isPresent, reduce]);
+        return () => transition.stop();
+    }, [animation, fade, progress, ready, isPresent, reduce]);
 
     // The wrapper stays `visibility: hidden` until the first measurement, and
     // focus() inside a hidden subtree is silently ignored. So move focus in the
@@ -443,9 +457,15 @@ function MorphPopoverSurface({
             style={{
                 left,
                 top,
-                opacity: reduce ? fade : surfaceOpacity,
+                    opacity: reduce ? fade : animation === 'pop' ? popOpacity : surfaceOpacity,
                 pointerEvents: isPresent ? 'auto' : 'none',
                 visibility: layout ? 'visible' : 'hidden',
+                    transformOrigin:
+                        animation === 'pop'
+                            ? `${align === 'start' ? 'left' : 'right'} ${resolvedSide === 'bottom' ? 'top' : 'bottom'}`
+                            : undefined,
+                    scale: animation === 'pop' && !reduce ? popScale : undefined,
+                    y: animation === 'pop' && !reduce ? popY : undefined,
             }}
             // A drop-shadow follows the clipped surface; box-shadow would be cut
             // off by its own clip. Caller surface classes retain their old target.
@@ -457,7 +477,7 @@ function MorphPopoverSurface({
                 aria-labelledby={ctx.triggerId}
                 tabIndex={-1}
                 style={{
-                    clipPath: reduce ? undefined : clipPath,
+                    clipPath: reduce || animation === 'pop' ? undefined : clipPath,
                     borderRadius: radius,
                     maxHeight: layout ? availableHeight : undefined,
                     overflowX: 'hidden',

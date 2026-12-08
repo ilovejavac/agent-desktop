@@ -59,6 +59,16 @@ export interface PromptInputProps extends Omit<
     minRows?: number;
     maxRows?: number;
     leadingAction?: ReactNode;
+    editor?: ReactNode;
+    /** 渲染在文本编辑区上方的附件预览区（位于输入框边框内）。 */
+    attachmentPreview?: ReactNode;
+    /** 左下角「+」按钮：直接打开多选文件窗口。 */
+    onAttach?: () => void;
+    attachLabel?: string;
+    /** 附件队列非空时允许空正文提交。 */
+    hasAttachments?: boolean;
+    /** 拖放到整个输入框的文件。 */
+    onDropFiles?: (files: File[]) => void;
     className?: string;
 }
 
@@ -79,6 +89,12 @@ export function PromptInput({
     minRows = 2,
     maxRows = 8,
     leadingAction,
+    editor,
+    attachmentPreview,
+    onAttach,
+    attachLabel,
+    hasAttachments = false,
+    onDropFiles,
     className,
     disabled,
     placeholder,
@@ -98,8 +114,9 @@ export function PromptInput({
     const currentValue = value ?? internalValue;
     const currentModelValue = model ?? internalModel;
     const currentModel = models.find((option) => option.value === currentModelValue);
-    const canSubmit = Boolean(currentValue.trim()) && !disabled && !loading;
-    const resume = currentValue.trim() ? undefined : resumeAction;
+    const hasText = Boolean(currentValue.trim());
+    const canSubmit = (hasText || hasAttachments) && !disabled && !loading;
+    const resume = hasText || hasAttachments ? undefined : resumeAction;
     const action = loading ? 'stop' : resume ? 'resume' : 'send';
 
     const resizeTextarea = useCallback(() => {
@@ -138,7 +155,7 @@ export function PromptInput({
     const submit = (event?: FormEvent) => {
         event?.preventDefault();
         const prompt = currentValue.trim();
-        if (!prompt || disabled || loading) return;
+        if ((!prompt && !hasAttachments) || disabled || loading) return;
 
         onSubmit?.(prompt, currentModelValue);
         if (value === undefined) setInternalValue('');
@@ -157,31 +174,68 @@ export function PromptInput({
     return (
         <form
             onSubmit={submit}
+            onDragOver={
+                onDropFiles
+                    ? (event) => {
+                          if (disabled) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = 'copy';
+                      }
+                    : undefined
+            }
+            onDrop={
+                onDropFiles
+                    ? (event) => {
+                          if (disabled) return;
+                          const files = Array.from(event.dataTransfer.files);
+                          if (files.length === 0) return;
+                          event.preventDefault();
+                          onDropFiles(files);
+                      }
+                    : undefined
+            }
             className={cn(
                 'relative w-full rounded-2xl border border-border/80 bg-background p-2 transition-colors focus-within:border-foreground/25',
                 disabled && 'opacity-60',
                 className,
             )}>
-            <div
-                ref={measurementRef}
-                aria-hidden="true"
-                className="pointer-events-none invisible absolute inset-x-2 top-0 whitespace-pre-wrap px-2 text-sm leading-6 [overflow-wrap:break-word]">
-                {`${currentValue}\u200b`}
-            </div>
-            <textarea
-                ref={textareaRef}
-                value={currentValue}
-                disabled={disabled}
-                placeholder={resolvedPlaceholder}
-                aria-label={resolvedAriaLabel}
-                rows={minRows}
-                {...textareaProps}
-                onChange={(event) => setValue(event.target.value)}
-                onKeyDown={handleKeyDown}
-                className="scrollbar-hide block w-full resize-none overflow-y-auto bg-transparent px-2 pt-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/55"
-            />
+            {attachmentPreview}
+            {editor ?? (
+                <>
+                    <div
+                        ref={measurementRef}
+                        aria-hidden="true"
+                        className="pointer-events-none invisible absolute inset-x-2 top-0 whitespace-pre-wrap px-2 text-sm leading-6 [overflow-wrap:break-word]">
+                        {`${currentValue}\u200b`}
+                    </div>
+                    <textarea
+                        ref={textareaRef}
+                        value={currentValue}
+                        disabled={disabled}
+                        placeholder={resolvedPlaceholder}
+                        aria-label={resolvedAriaLabel}
+                        rows={minRows}
+                        {...textareaProps}
+                        onChange={(event) => setValue(event.target.value)}
+                        onKeyDown={handleKeyDown}
+                        className="scrollbar-hide block w-full resize-none overflow-y-auto bg-transparent px-2 pt-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/55"
+                    />
+                </>
+            )}
 
             <div className="mt-1 flex min-h-8 items-center gap-1">
+                {onAttach ? (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={disabled || loading}
+                        aria-label={attachLabel ?? '添加附件'}
+                        onClick={onAttach}
+                        className="size-8 rounded-full">
+                        <Plus className="size-4" />
+                    </Button>
+                ) : null}
                 {actions.length ? (
                     <MorphPopover open={actionsOpen} onOpenChange={setActionsOpen}>
                         <MorphPopoverTrigger>
@@ -240,7 +294,7 @@ export function PromptInput({
                         <span className="truncate">{currentModel?.label ?? t('beui.promptInput.chooseModel')}</span>
                     </span>
                 ) : models.length > 1 ? (
-                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} animated={false} className="min-w-0">
+                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} animated="pop" className="min-w-0">
                         <SelectTrigger className="h-8 w-auto max-w-52 rounded-xl border-0 bg-transparent px-2 py-0 text-xs hover:bg-muted focus-visible:ring-2">
                             <span className="flex min-w-0 items-center gap-1.5">
                                 {currentModel?.icon ? (

@@ -14,8 +14,8 @@ export default function ChatPage() {
             <PageHeader title={t('chat.newSession')} />
             <NewChatView
                 focusRequest={state?.focusComposer ? key : undefined}
-                onCreate={async (originalInput) => {
-                    const id = createChatSession(originalInput);
+                onCreate={async (draft) => {
+                    const id = createChatSession(draft);
                     await navigate(chatSessionPath(id));
                 }}
             />
