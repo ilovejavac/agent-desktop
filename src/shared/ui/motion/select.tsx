@@ -17,6 +17,7 @@ import {
     type Variants
 } from 'motion/react';
 import {
+    Children,
     createContext,
     type ReactNode,
     useCallback,
@@ -30,6 +31,7 @@ import {
 } from 'react';
 import { EASE_OUT } from '@/lib/ease.ts';
 import { type ListboxRow, useListbox } from '@/lib/hooks/use-listbox.ts';
+import { SharedLayoutBg } from '@/shared/ui/motion/shared-layout-bg.tsx';
 import { cn } from '@/lib/utils.ts'; // One progress value drives the surface, gap, corners and chevron. This short
 
 // One progress value drives the surface, gap, corners and chevron. This short
@@ -71,6 +73,7 @@ interface SelectContextValue {
     /** Closes the panel; focus inside it returns to the trigger. */
     close: () => void;
     reduce: boolean;
+    animated: boolean;
     progress: MotionValue<number>;
     triggerId: string;
     listId: string;
@@ -107,6 +110,8 @@ export interface SelectProps {
      * which one is open to paint it above its neighbours.
      */
     onOpenChange?: (open: boolean) => void;
+    /** Keep the popup open/close instant while retaining the normal listbox behavior. */
+    animated?: boolean;
     disabled?: boolean;
     className?: string;
     children: ReactNode;
@@ -119,6 +124,7 @@ export function Select({
     open: openProp,
     defaultOpen = false,
     onOpenChange,
+    animated = true,
     disabled = false,
     className,
     children,
@@ -180,9 +186,13 @@ export function Select({
 
     // Reduced motion has no travel, so the progress only carries a short fade.
     useEffect(() => {
+        if (!animated) {
+            progress.jump(open ? 1 : 0);
+            return;
+        }
         const animation = animate(progress, open ? 1 : 0, reduce ? { duration: 0.12 } : open ? UNFOLD_SPRING : UNFOLD_EXIT);
         return () => animation.stop();
-    }, [open, progress, reduce]);
+    }, [open, progress, reduce, animated]);
 
     // close on outside pointer / escape
     useEffect(() => {
@@ -221,6 +231,7 @@ export function Select({
             rows,
             close,
             reduce,
+            animated,
             progress,
             triggerId: `${baseId}-trigger`,
             listId: `${baseId}-list`,
@@ -228,7 +239,7 @@ export function Select({
             placement,
             setPlacement,
         }),
-        [current, open, setOpen, select, register, unregister, labels, rows, close, reduce, progress, baseId, disabled, placement],
+        [current, open, setOpen, select, register, unregister, labels, rows, close, reduce, animated, progress, baseId, disabled, placement],
     );
 
     return (
@@ -269,10 +280,10 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
                 }
             }}
             style={{
-                borderTopLeftRadius: ctx.reduce || !isTop ? RADIUS : nearRadius,
-                borderTopRightRadius: ctx.reduce || !isTop ? RADIUS : nearRadius,
-                borderBottomLeftRadius: ctx.reduce || isTop ? RADIUS : nearRadius,
-                borderBottomRightRadius: ctx.reduce || isTop ? RADIUS : nearRadius,
+                borderTopLeftRadius: ctx.animated && !ctx.reduce && isTop ? nearRadius : RADIUS,
+                borderTopRightRadius: ctx.animated && !ctx.reduce && isTop ? nearRadius : RADIUS,
+                borderBottomLeftRadius: ctx.animated && !ctx.reduce && !isTop ? nearRadius : RADIUS,
+                borderBottomRightRadius: ctx.animated && !ctx.reduce && !isTop ? nearRadius : RADIUS,
             }}
             className={cn(
                 'relative z-10 flex w-full items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors',
@@ -281,7 +292,7 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
                 className,
             )}>
             {children}
-            <motion.span aria-hidden style={{ rotate }} className="text-muted-foreground">
+            <motion.span aria-hidden style={{ rotate: ctx.animated ? rotate : ctx.open ? 180 : 0 }} className="text-muted-foreground">
                 <ChevronDown className="h-4 w-4" />
             </motion.span>
         </motion.button>
@@ -324,9 +335,9 @@ export function SelectContent({ className, children }: SelectContentProps) {
     const [wasOpen, setWasOpen] = useState(open);
     if (open !== wasOpen) {
         setWasOpen(open);
-        if (!open) setExiting(true);
+        setExiting(open ? false : ctx.animated);
     }
-    const present = open || exiting;
+    const present = ctx.animated ? open || exiting : open;
     useMotionValueEvent(progress, 'animationComplete', () => {
         if (progress.get() === 0) setExiting(false);
     });
@@ -360,7 +371,7 @@ export function SelectContent({ className, children }: SelectContentProps) {
     // so rows, borders and shadow keep their natural thickness. The clip and
     // corner writes can paint; only the gap uses a transform. All read one
     // progress value, with no animated layout properties.
-    const ready = height > 0 && !reduce;
+    const ready = ctx.animated && height > 0 && !reduce;
     const fromY = ready ? (isTop ? GAP : -GAP) : 0;
     const detach = useTransform(progress, [0.4, 1], [0, 1]);
     const y = useTransform(detach, (d) => lerp(fromY, 0, d));
@@ -401,10 +412,10 @@ export function SelectContent({ className, children }: SelectContentProps) {
                 visibility: present ? undefined : 'hidden',
                 maxHeight: present ? undefined : 0,
                 borderWidth: present ? undefined : 0,
-                y,
-                clipPath,
-                borderRadius,
-                opacity,
+                y: ctx.animated ? y : 0,
+                clipPath: ctx.animated ? clipPath : 'none',
+                borderRadius: ctx.animated ? borderRadius : RADIUS,
+                opacity: ctx.animated ? opacity : 1,
                 pointerEvents: open ? 'auto' : 'none',
                 marginTop: isTop ? 0 : GAP,
                 marginBottom: isTop ? GAP : 0,
@@ -417,8 +428,15 @@ export function SelectContent({ className, children }: SelectContentProps) {
                 className,
             )}>
             <ActiveOptionContext.Provider value={activeId}>
-                <motion.div initial={false} animate={open ? 'show' : 'hidden'} className="p-1">
-                    {children}
+                <motion.div initial={false} animate={ctx.animated ? (open ? 'show' : 'hidden') : undefined} className="p-1">
+                    <SharedLayoutBg
+                        inset={0}
+                        pillClassName="rounded-lg bg-[var(--nav-highlight)]"
+                        className="w-full gap-1">
+                        {Children.map(children, (child) => (
+                            <div className="w-full">{child}</div>
+                        ))}
+                    </SharedLayoutBg>
                 </motion.div>
             </ActiveOptionContext.Provider>
         </motion.div>
@@ -444,7 +462,7 @@ export function SelectItem({ value, disabled = false, className, children }: Sel
     useLayoutEffect(() => () => ctx.unregister(value), [ctx.unregister, value]);
 
     return (
-        <motion.div variants={ctx.reduce ? undefined : ITEM_VARIANTS}>
+        <motion.div variants={ctx.animated && !ctx.reduce ? ITEM_VARIANTS : undefined} className="relative">
             <button
                 type="button"
                 role="option"
@@ -455,10 +473,9 @@ export function SelectItem({ value, disabled = false, className, children }: Sel
                 data-listbox-id={value}
                 onClick={() => ctx.select(value)}
                 className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none transition-colors',
-                    selected
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted',
+                    'relative z-10 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none transition-colors',
+                    selected ? 'bg-[var(--nav-highlight)] text-foreground' : 'text-muted-foreground',
+                    'hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/20',
                     'disabled:pointer-events-none disabled:opacity-50',
                     className,
                 )}>

@@ -231,8 +231,16 @@ export function PromptInput({
                     </MorphPopover>
                 ) : null}
                 {leadingAction}
-                {models.length ? (
-                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} className="min-w-0">
+                {models.length === 1 ? (
+                    <span
+                        className="flex h-8 max-w-52 min-w-0 items-center gap-1.5 rounded-xl px-2 text-xs text-muted-foreground">
+                        {currentModel?.icon ? (
+                            <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-3.5">{currentModel.icon}</span>
+                        ) : null}
+                        <span className="truncate">{currentModel?.label ?? t('beui.promptInput.chooseModel')}</span>
+                    </span>
+                ) : models.length > 1 ? (
+                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} animated={false} className="min-w-0">
                         <SelectTrigger className="h-8 w-auto max-w-52 rounded-xl border-0 bg-transparent px-2 py-0 text-xs hover:bg-muted focus-visible:ring-2">
                             <span className="flex min-w-0 items-center gap-1.5">
                                 {currentModel?.icon ? (
