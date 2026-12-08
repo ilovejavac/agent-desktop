@@ -5,7 +5,7 @@
     "": {
       "name": "wali-client",
       "dependencies": {
-        "@centlu/agent-core": "^1.1.22",
+        "@centlu/agent-core": "^1.1.23",
         "@floating-ui/dom": "^1.8.0",
         "@mdit/plugin-tex": "^1.3.0",
         "@paper-design/shaders-react": "^0.0.81",
@@ -34,8 +34,8 @@
         "tailwind-merge": "^3.7.3",
       },
       "devDependencies": {
-        "@iconify-json/hugeicons": "^1.2.36",
         "@iconify-json/catppuccin": "^1.2.17",
+        "@iconify-json/hugeicons": "^1.2.36",
         "@types/bun": "^1.4.5",
         "@types/node": "^26.6.11",
         "@types/react": "^19.3.3",
@@ -71,7 +71,7 @@
 
     "@braintree/sanitize-url": ["@braintree/sanitize-url@7.1.2", "https://registry.npmmirror.com/@braintree/sanitize-url/-/sanitize-url-7.1.2.tgz", {}, "sha512-jigsZK+sMF/cuiB7sERuo9V7N9jx+dhmHHnQyDSVdpZwVutaBu7WvNYqMDLSgFgfB30n452TP3vjDAvFC973mA=="],
 
-    "@centlu/agent-core": ["@centlu/agent-core@1.1.22", "", { "dependencies": { "@oh-my-pi/pi-agent-core": "^19.4.3", "@oh-my-pi/pi-coding-agent": "^19.4.3" } }, "sha512-HZPI+9FmKGFeIK/Rt+RGxqcyMlaYtHPMun30qEsk2ludEWI2ZKb9DnPPhLwk093C6Fv1v1gwDpaPeJbag7GgsQ=="],
+    "@centlu/agent-core": ["@centlu/agent-core@1.1.23", "", { "dependencies": { "@oh-my-pi/pi-agent-core": "^19.4.3", "@oh-my-pi/pi-coding-agent": "^19.4.3" } }, "sha512-vEpk9xn/a3iGBLgDQfB+W4WI7N1udkC91psucxT9UfoNfGhHG4m8JD/To16B2P/sT9f1GHiIdNz6MSeH1PEtlA=="],
 
     "@chevrotain/cst-dts-gen": ["@chevrotain/cst-dts-gen@13.2.0", "https://registry.npmmirror.com/@chevrotain/cst-dts-gen/-/cst-dts-gen-13.2.0.tgz", { "dependencies": { "@chevrotain/gast": "13.2.0", "@chevrotain/types": "13.2.0" } }, "sha512-bA9dvWlhAUcHkNwU+8w9yiUxJPlj/Lm3VqS7MD+NbIR/7LmpNLuK/AWNFdCo/T3SK5ND0/UHf3IJvl/Jn/i6yg=="],
 
@@ -167,9 +167,9 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "https://registry.npmmirror.com/@floating-ui/utils/-/utils-0.2.12.tgz", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@iconify-json/hugeicons": ["@iconify-json/hugeicons@1.2.36", "https://registry.npmmirror.com/@iconify-json/hugeicons/-/hugeicons-1.2.36.tgz", { "dependencies": { "@iconify/types": "*" } }, "sha512-AN5LVEmU7X/ynnA+HItRZq+YtFLtbjeFezRI3cPwpAuHerzi5WhwaH7ChoXakJqVLL/CvorDWl9rUFJBSG4nEA=="],
+    "@iconify-json/catppuccin": ["@iconify-json/catppuccin@1.2.17", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-l1pFOADEUlw+j7V+yfFzBowdE4deeMuI4amqfKaN+7uTI9B0Ho24C86DitQk5zb62NkEM9poOyfuG7WS2bw6jg=="],
 
-    "@iconify-json/catppuccin": ["@iconify-json/catppuccin@1.2.17", "https://registry.npmjs.org/@iconify-json/catppuccin/-/catppuccin-1.2.17.tgz", { "dependencies": { "@iconify/types": "*" } }, "sha512-l1pFOADEUlw+j7V+yfFzBowdE4deeMuI4amqfKaN+7uTI9B0Ho24C86DitQk5zb62NkEM9poOyfuG7WS2bw6jg=="],
+    "@iconify-json/hugeicons": ["@iconify-json/hugeicons@1.2.36", "https://registry.npmmirror.com/@iconify-json/hugeicons/-/hugeicons-1.2.36.tgz", { "dependencies": { "@iconify/types": "*" } }, "sha512-AN5LVEmU7X/ynnA+HItRZq+YtFLtbjeFezRI3cPwpAuHerzi5WhwaH7ChoXakJqVLL/CvorDWl9rUFJBSG4nEA=="],
 
     "@iconify/types": ["@iconify/types@2.0.0", "https://registry.npmmirror.com/@iconify/types/-/types-2.0.0.tgz", {}, "sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg=="],
 
