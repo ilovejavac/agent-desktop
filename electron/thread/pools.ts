@@ -86,7 +86,9 @@ const POOLS: Record<string, PoolConfig> = {
 /** 模块 → 池。没有列出的模块进共享池。 */
 const MODULE_POOLS: Record<string, string> = {
     chatRuntime: 'chatRuntime',
+    actions: 'chatRuntime',
     textFile: 'textFile',
+    attachment: 'textFile',
     // 着色单独成池：tokens() 是普通调用，且每个 worker 会缓存一份 Shiki。
     // 放进 shared 会被多个常驻 worker 各加载一份，内存反而更高。
     highlight: 'highlight',

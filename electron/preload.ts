@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 import { EVENT_CHANNEL_PATTERN, IPC_CHANNEL_PATTERN } from './ipc/channel.ts';
 
@@ -33,6 +33,11 @@ ipcRenderer.on('wali:thread-disconnected', (_event, connection: { group: string;
 
 const bridge = {
     platform: process.platform,
+    /**
+     * 取原生文件在磁盘上的绝对路径。拖放、文件选择与从 Finder 复制粘贴得到的 `File`
+     * 都带有真实路径；剪贴板截图等没有磁盘来源的 `File` 返回空字符串。
+     */
+    getPathForFile: (file: File): string => webUtils.getPathForFile(file),
     requestThreadPort: (group: string, nonce: string): void => {
         ipcRenderer.send('wali:thread-connect', group, nonce);
     },

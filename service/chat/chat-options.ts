@@ -1,6 +1,6 @@
 import type { AgentOptions, TurnCredentials, UserInput } from '@centlu/agent-core';
 import type { ModelProfile, ThinkingLevel } from '../model/model.model.ts';
-import type { ChatRuntimeInputMode } from './chatRuntime.events.ts';
+import type { ChatAttachmentInput, ChatRuntimeInputMode } from './chatRuntime.events.ts';
 
 export function createChatOptions(profile: ModelProfile, thinkingLevel: ThinkingLevel = profile.thinkingLevel): AgentOptions {
     return {
@@ -21,6 +21,22 @@ export function createChatCredentials(profile: ModelProfile): TurnCredentials {
     return { apiKey: profile.apiKey };
 }
 
-export function chatInput(prompt: string, mode: ChatRuntimeInputMode = 'steer'): UserInput {
-    return { kind: 'user-input', mode, prompt, attachments: [], mentions: [] };
+export function chatInput(
+    prompt: string,
+    mode: ChatRuntimeInputMode = 'steer',
+    attachments: ChatAttachmentInput[] = [],
+): UserInput {
+    return {
+        kind: 'user-input',
+        mode,
+        prompt,
+        attachments: attachments.map((attachment, index) => ({
+            index,
+            name: attachment.name,
+            path: attachment.path,
+            detail: attachment.detail ?? '',
+            mime: attachment.mime || 'application/octet-stream',
+        })),
+        mentions: [],
+    };
 }

@@ -1,11 +1,14 @@
-import { type AgentEvent, type AgentEventListener, createManagerBuilder } from '@centlu/agent-core';
+import type { AgentEvent, AgentEventListener, UserCompact, UserInput, UserResume } from '@centlu/agent-core';
 import { emit } from '~/electron/service.ts';
-import { sessionStorageDirectory, validateSessionId } from '../session/session-paths.ts';
-import { ensureSession, getSession } from '../session/session.sqlite.ts';
+import { moduleContext } from '~/electron/thread/context.ts';
+import { validateSessionId } from '../session/session-paths.ts';
+import { ensureSession, getSession, replaceTitle } from '../session/session.sqlite.ts';
+import { chatManager as manager } from './chat-manager.ts';
 import { createChatCredentials, createChatOptions, chatInput } from './chat-options.ts';
 import { ensureModelStorage, getModelProfile, getModelSelection } from '../model/model.sqlite.ts';
 import { isThinkingLevel, type ModelSelection } from '../model/model.model.ts';
 import type {
+    ChatAttachmentInput,
     ChatRuntimeActivity,
     ChatRuntimeHistoryEvent,
     ChatRuntimeInputMode,
@@ -16,12 +19,8 @@ import type {
 const activeRuns = new Map<string, ChatRuntimeRun>();
 const sessionSelections = new Map<string, string>();
 const pendingSubmissions = new Set<string>();
+const manualCompactions = new Set<string>();
 let activityRevision = 0;
-const manager = createManagerBuilder(sessionStorageDirectory())
-    .prompt({
-        append: { path: '/Users/lucheng/project/monorepo/wali/wali-client/service/chat/system.md' },
-    })
-    .build();
 
 function runtimeConfig(selection?: ModelSelection) {
     ensureModelStorage();
@@ -66,6 +65,8 @@ const listener: AgentEventListener = {
     async onEvent(delivery) {
         const { sessionId, runId } = delivery;
         const active = activeRuns.get(sessionId);
+        if (delivery.type === 'context.compaction.started' && delivery.payload.trigger === 'manual') manualCompactions.add(sessionId);
+        if (delivery.type === 'context.compaction.ended' && delivery.payload.trigger === 'manual') manualCompactions.delete(sessionId);
         if (delivery.type === 'run.started') {
             pendingSubmissions.delete(sessionId);
             activeRuns.set(sessionId, { runId: delivery.runId, events: [delivery] });
@@ -82,8 +83,18 @@ const listener: AgentEventListener = {
     },
 };
 
-async function submit(sessionId: string, prompt?: string, mode: ChatRuntimeInputMode = 'steer', selection?: ModelSelection): Promise<void> {
-    if (prompt !== undefined) ensureSession(sessionId, prompt.trim().slice(0, 30));
+async function submit(
+    sessionId: string,
+    operation: UserInput | UserResume | UserCompact,
+    selection?: ModelSelection,
+    title = false,
+): Promise<void> {
+    let provisionalTitle: string | undefined;
+    if (operation.kind === 'user-input') {
+        // 会话标题不能为空；仅附件消息用首个附件名占位，真正的标题交给 Agent Core。
+        const fallbackTitle = operation.prompt.trim() || operation.attachments.find(({ name }) => name.trim())?.name.trim() || '附件';
+        provisionalTitle = ensureSession(sessionId, fallbackTitle.slice(0, 30)).title;
+    }
 
     const config = runtimeConfig(selection);
     const signature = config.signature;
@@ -95,19 +106,42 @@ async function submit(sessionId: string, prompt?: string, mode: ChatRuntimeInput
         await manager.close(sessionId);
     }
     sessionSelections.set(sessionId, signature);
-    manager.bindListener(sessionId, listener);
-    pendingSubmissions.add(sessionId);
+    manager.bindListener(sessionId, {
+        onEvent: (event) => moduleContext.run('chatRuntime', () => listener.onEvent(event)),
+    });
+    if (operation.kind !== 'user-compact') pendingSubmissions.add(sessionId);
     try {
-        await manager.submit({
+        const result = await manager.submit({
             session: sessionId,
             options: config.options,
             credentials: config.credentials,
-            operation: prompt === undefined ? { kind: 'user-resume' } : chatInput(prompt, mode),
+            operation,
+            ...(title ? { title: true } : {}),
         });
+        if (title && provisionalTitle && result.title) {
+            void result.title
+                .then(({ title: generated }) => {
+                    if (!generated || generated === provisionalTitle) return;
+                    if (!replaceTitle(sessionId, provisionalTitle, generated)) return;
+                    return moduleContext.run('chatRuntime', () => emit.chatRuntime.title({ sessionId, title: generated }));
+                })
+                .catch(() => {});
+        }
     } catch (error) {
-        pendingSubmissions.delete(sessionId);
+        if (operation.kind !== 'user-compact') pendingSubmissions.delete(sessionId);
         throw error;
     }
+}
+
+export function canCompactChat(sessionId?: string): boolean {
+    if (!sessionId) return false;
+    validateSessionId(sessionId);
+    return !activeRuns.has(sessionId) && !pendingSubmissions.has(sessionId) && !manualCompactions.has(sessionId) && !!getSession(sessionId);
+}
+
+export async function compactChat(sessionId?: string, selection?: ModelSelection): Promise<void> {
+    if (!sessionId || !canCompactChat(sessionId)) throw new Error('COMPACTION_UNAVAILABLE');
+    await submit(sessionId, { kind: 'user-compact' }, selection);
 }
 
 export default {
@@ -130,16 +164,24 @@ export default {
         }
     },
 
-    async send(sessionId: string, prompt: string, mode: ChatRuntimeInputMode = 'steer', selection?: ModelSelection): Promise<void> {
+    async send(
+        sessionId: string,
+        prompt: string,
+        mode: ChatRuntimeInputMode = 'steer',
+        selection?: ModelSelection,
+        attachments: ChatAttachmentInput[] = [],
+        title = false,
+    ): Promise<void> {
         validateSessionId(sessionId);
-        if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('INVALID_PROMPT');
+        if (typeof prompt !== 'string') throw new Error('INVALID_PROMPT');
+        if (!prompt.trim() && !attachments.length) throw new Error('INVALID_PROMPT');
         if (mode !== 'steer' && mode !== 'aside' && mode !== 'followup') throw new Error('INVALID_INPUT_MODE');
-        return submit(sessionId, prompt, mode, selection);
+        return submit(sessionId, chatInput(prompt, mode, attachments), selection, title);
     },
 
     async resume(sessionId: string, selection?: ModelSelection): Promise<void> {
         validateSessionId(sessionId);
-        return submit(sessionId, undefined, 'steer', selection);
+        return submit(sessionId, { kind: 'user-resume' }, selection);
     },
 
     async abort(sessionId: string): Promise<void> {
