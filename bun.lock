@@ -5,7 +5,7 @@
     "": {
       "name": "wali-client",
       "dependencies": {
-        "@centlu/agent-core": "^1.1.31",
+        "@centlu/agent-core": "^1.1.33",
         "@floating-ui/dom": "^1.8.0",
         "@mdit/plugin-tex": "^1.3.0",
         "@paper-design/shaders-react": "^0.0.81",
@@ -71,7 +71,7 @@
 
     "@braintree/sanitize-url": ["@braintree/sanitize-url@7.1.2", "https://registry.npmmirror.com/@braintree/sanitize-url/-/sanitize-url-7.1.2.tgz", {}, "sha512-jigsZK+sMF/cuiB7sERuo9V7N9jx+dhmHHnQyDSVdpZwVutaBu7WvNYqMDLSgFgfB30n452TP3vjDAvFC973mA=="],
 
-    "@centlu/agent-core": ["@centlu/agent-core@1.1.31", "", { "dependencies": { "@oh-my-pi/pi-agent-core": "^19.4.3", "@oh-my-pi/pi-coding-agent": "^19.4.3" } }, "sha512-LcBF32RDMuqV/R17fSRNXVx/LIRCWpMiFnoIFRpiglKJLbvvarJ1DelNqtIfPqddhkxjt1DAaCNMowDv1BwtzA=="],
+    "@centlu/agent-core": ["@centlu/agent-core@1.1.33", "", { "dependencies": { "@oh-my-pi/pi-agent-core": "^19.4.3", "@oh-my-pi/pi-coding-agent": "^19.4.3" } }, "sha512-SwC6wiEFwh6pomVE7t70FyJ9KGE5FJqVp/cqMMWvRIjJDGS3jImi/9dWUakiBiFK0Vf3lhMRlcDg4667OpoiXQ=="],
 
     "@chevrotain/cst-dts-gen": ["@chevrotain/cst-dts-gen@13.2.0", "https://registry.npmmirror.com/@chevrotain/cst-dts-gen/-/cst-dts-gen-13.2.0.tgz", { "dependencies": { "@chevrotain/gast": "13.2.0", "@chevrotain/types": "13.2.0" } }, "sha512-bA9dvWlhAUcHkNwU+8w9yiUxJPlj/Lm3VqS7MD+NbIR/7LmpNLuK/AWNFdCo/T3SK5ND0/UHf3IJvl/Jn/i6yg=="],
 
