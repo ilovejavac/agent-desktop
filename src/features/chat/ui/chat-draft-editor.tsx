@@ -72,6 +72,7 @@ export function ChatDraftEditor({ editor, value, onChange, onSubmit, disabled, s
         setCatalog(undefined);
         moveTo(null);
     }, [moveTo]);
+    const syncDraft = useCallback((element: HTMLElement) => onChange(readChatDraft(element)), [onChange]);
     useDismiss(open, close, scope, { escape: false });
 
     useEffect(() => {
@@ -82,9 +83,27 @@ export function ChatDraftEditor({ editor, value, onChange, onSubmit, disabled, s
                 event.preventDefault();
             }
         };
+        const startComposition = () => {
+            composing.current = true;
+            setIsComposing(true);
+            close();
+        };
+        const endComposition = () => {
+            composing.current = false;
+            setIsComposing(false);
+            syncDraft(element);
+            const next = slashTrigger(element);
+            if (next) setTrigger(next);
+        };
         element.addEventListener('beforeinput', preventCompositionBreak);
-        return () => element.removeEventListener('beforeinput', preventCompositionBreak);
-    }, [editor]);
+        element.addEventListener('compositionstart', startComposition);
+        element.addEventListener('compositionend', endComposition);
+        return () => {
+            element.removeEventListener('beforeinput', preventCompositionBreak);
+            element.removeEventListener('compositionstart', startComposition);
+            element.removeEventListener('compositionend', endComposition);
+        };
+    }, [close, editor, syncDraft]);
 
     useEffect(() => {
         if (!open) return;
@@ -110,7 +129,6 @@ export function ChatDraftEditor({ editor, value, onChange, onSubmit, disabled, s
         if (open && active) document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' });
     }, [open, id, active?.id]);
 
-    const syncDraft = (element: HTMLElement) => onChange(readChatDraft(element));
     const onInput = (event: FormEvent<HTMLDivElement>) => {
         if (composing.current) return;
         syncDraft(event.currentTarget);
@@ -243,8 +261,6 @@ export function ChatDraftEditor({ editor, value, onChange, onSubmit, disabled, s
                     onInput={onInput}
                     onKeyDown={onKeyDown}
                     onBlur={close}
-                    onCompositionStart={() => { composing.current = true; setIsComposing(true); close(); }}
-                    onCompositionEnd={(event) => { composing.current = false; setIsComposing(false); syncDraft(event.currentTarget); }}
                     onPaste={(event) => {
                         event.preventDefault();
                         if (disabled) return;

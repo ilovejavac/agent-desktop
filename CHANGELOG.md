@@ -51,3 +51,34 @@ bun run beui:check -- --all
 
 - `beui:check` 仍会报告约 1670 个既有 vendored 文件的“本地已改动”。这是之前文件按本项目 Prettier 规则格式化后与上游生成内容产生的存量差异，不是本次新增组件缺失。
 - 本次新增文件保持安装器生成格式；如需统一为 4 空格缩进，需要额外格式化，并接受 `beui:check` 对格式化文件的差异提示。
+
+## 2026-12-09 — 修复命令模式中文输入
+
+### 这次做了什么
+
+- 修复在输入框输入 `/` 后使用中文输入法时，命令菜单被关闭且不再恢复的问题。
+- 输入法组合结束后重新识别 `/` 触发词，并用中文查询过滤命令列表。
+
+### 改了哪里
+
+- `src/features/chat/ui/chat-draft-editor.tsx`：改用原生 `compositionstart` / `compositionend` 监听；组合结束时同步草稿并重新设置 slash trigger。
+- `tests/chat-stream/new-chat-preload.ts`：新增中文 IME 输入后命令菜单恢复、中文查询过滤的回归用例。
+
+### 前置条件
+
+- 使用支持组合输入的中文输入法。
+- 在聊天输入框中先输入 `/` 进入命令模式。
+
+### 完成后系统获得什么
+
+- `/` 后可以直接继续输入中文，命令菜单会保持可用并按中文查询过滤。
+- 中文输入法确认候选词不会误发送消息，原有 Shift+Enter 换行行为保持不变。
+
+### 验证
+
+```bash
+bun run build
+bun run test:chat:electron
+```
+
+聊天命令与中文 IME 相关用例通过。该测试套件后续独立的流式文本渲染用例仍有既有失败（`Completion dumped queued text`），与本次命令模式修改无关。

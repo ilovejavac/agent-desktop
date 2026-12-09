@@ -494,6 +494,19 @@ function installNewChatFixture() {
             if (composer()?.textContent !== '/') throw new Error('Escape must preserve the typed slash');
 
             clear();
+            edit('/');
+            await waitFor(() => option('/compact'), 'The command menu did not open before IME input');
+            composer()!.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+            const composingText = composer()!.firstChild!;
+            composingText.textContent = '/中文';
+            caret(composingText, 3);
+            await waitFor(() => !menu(), 'Starting IME composition must close the command menu');
+            composer()!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文' }));
+            await waitFor(menu, 'The command menu must reopen after Chinese IME input');
+            if (option('/compact')) throw new Error('A Chinese query must filter out unrelated commands');
+
+            clear();
+            await waitFor(() => !menu(), 'Clearing the composer must close the command menu');
             withSkills = true;
             edit('First  message');
             caret(composer()!.firstChild!, 6);
