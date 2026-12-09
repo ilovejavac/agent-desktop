@@ -13,6 +13,8 @@ export function createChatOptions(profile: ModelProfile, thinkingLevel: Thinking
             contextWindow: profile.contextWindow,
             maxTokens: profile.maxTokens,
             thinkingLevel,
+            ...(profile.input ? { input: profile.input } : {}),
+            ...(profile.reasoning !== undefined ? { reasoning: profile.reasoning } : {}),
         },
     };
 }

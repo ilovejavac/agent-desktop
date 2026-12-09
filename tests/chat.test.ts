@@ -3,8 +3,17 @@ import type { AgentEvent, AgentEventDelivery } from '@centlu/agent-core';
 import { createChatState, reduceChatEvent } from '../src/features/chat/model/events.ts';
 import { createHistoryState } from '../src/features/chat/model/history.ts';
 import { ChatSession } from '../src/features/chat/model/session.ts';
-import { chatInput } from '../service/chat/chat-options.ts';
-import { eventFactory, textPart } from './chat-fixture.ts';
+import { chatInput, createChatOptions } from '../service/chat/chat-options.ts';
+import { chatFixtureProfile, eventFactory, textPart } from './chat-fixture.ts';
+
+test('chat options forward explicit capabilities and omit inferred ones', () => {
+    const explicit = createChatOptions({ ...chatFixtureProfile, input: ['text'], reasoning: false });
+    expect(explicit.setting).toMatchObject({ model: 'fixture-model', input: ['text'], reasoning: false });
+
+    const inferred = createChatOptions(chatFixtureProfile);
+    expect(inferred.setting).not.toHaveProperty('input');
+    expect(inferred.setting).not.toHaveProperty('reasoning');
+});
 
 test('interleaved turns append deltas and results by message and tool ID', () => {
     const event = eventFactory();

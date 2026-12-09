@@ -1,20 +1,56 @@
 import { Bot, Check, LoaderCircle, Plus, RefreshCw, SlidersHorizontal, Star, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TurnProtocol } from '@centlu/agent-core';
-import type { DiscoveredModel, ModelCatalog, ModelProfileInput, ModelProfileView, ThinkingLevel } from '~/service/model/model.model.ts';
+import type {
+    DiscoveredModel,
+    ModelCatalog,
+    ModelProfileInput,
+    ModelProfileView,
+    ThinkingLevel,
+} from '~/service/model/model.model.ts';
 import { desktop } from '@/shared/lib/ipc.ts';
 import { Button } from '@/shared/ui/motion/button/base.tsx';
 import { ThinkingLevelLabel } from '@/shared/ui/agents/thinking-level-label.tsx';
 import { Input, type InputProps } from '@/shared/ui/motion/input.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/shared/ui/motion/select.tsx';
-import { capturePointer, releasePointer, TOUCH_GESTURE_CLASS } from '@/lib/touch.ts';
+import { RangeSlider } from '@/shared/ui/motion/range-slider.tsx';
+import { ContextWindowSlider } from './context-window-slider.tsx';
 
 type ModelDraft = Omit<ModelProfileInput, 'apiKey'> & { apiKey: string };
 
 const contextWindowPresets = [128_000, 200_000, 256_000, 400_000, 512_000, 1_000_000];
 const contextWindowFloor = 128_000;
 const contextWindowMagnetRadius = 8_000;
+
+const maxOutputLadder = [4_096, 8_192, 16_384, 32_768, 65_536, 131_072];
+
+function formatMaxTokens(value: number) {
+    if (value <= 0) return String(value);
+    if (value >= 1_000_000 && value % 1_000_000 === 0) return `${value / 1_000_000}M`;
+    // Prefer the decimal reading (128000 → 128K) so a round value never shows as 125K.
+    if (value % 1_000 === 0) return `${value / 1_000}K`;
+    if (value % 1_024 === 0) return `${value / 1_024}K`;
+    if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+    return String(value);
+}
+
+/** Fixed max-output points derived from the context window: standard rungs that
+ * still leave room for the input. Never offers more output than the model can carry. */
+function maxOutputPresets(contextWindow: number) {
+    const ceiling = Math.max(1, contextWindow);
+    const values = maxOutputLadder.filter((preset) => preset <= ceiling);
+    // Below the smallest rung, fall back to the context window itself so the
+    // control never ends up with no selectable point.
+    return values.length > 0 ? values : [Math.min(ceiling, maxOutputLadder[0])];
+}
+
+/** Snap a saved value onto the nearest fixed point so the readout and the slider
+ * thumb can never disagree (a stale 384K normalises to the 128K rung). */
+function snapMaxOutput(value: number, contextWindow: number) {
+    const presets = maxOutputPresets(contextWindow);
+    return presets.reduce((nearest, preset) => (Math.abs(preset - value) < Math.abs(nearest - value) ? preset : nearest), presets[0]);
+}
 
 const protocols: TurnProtocol[] = [
     'openai-responses',
@@ -44,9 +80,11 @@ function makeDraft(profile: ModelProfileView, apiKey = ''): ModelDraft {
         model: profile.model,
         contextWindow: profile.contextWindow,
         contextWindowLimit: profile.contextWindowLimit ?? profile.contextWindow,
-        maxTokens: profile.maxTokens,
+        maxTokens: snapMaxOutput(profile.maxTokens, profile.contextWindow),
         thinkingLevel: profile.thinkingLevel,
         thinkingLevels: profile.thinkingLevels,
+        input: profile.input,
+        reasoning: profile.reasoning,
         cwd: profile.cwd,
         apiKey,
     };
@@ -61,7 +99,7 @@ function makeNewDraft(source?: ModelProfileView, defaultCwd?: string): ModelDraf
         model: '',
         contextWindow: source?.contextWindow ?? 128000,
         contextWindowLimit: source?.contextWindowLimit ?? source?.contextWindow ?? 128000,
-        maxTokens: Math.min(source?.maxTokens ?? 8192, source?.contextWindow ?? 128000),
+        maxTokens: snapMaxOutput(Math.min(source?.maxTokens ?? 8192, source?.contextWindow ?? 128000), source?.contextWindow ?? 128000),
         thinkingLevel: source?.thinkingLevel ?? 'high',
         thinkingLevels: source?.thinkingLevels,
         cwd: source?.cwd ?? defaultCwd ?? '',
@@ -231,14 +269,17 @@ export function ModelSettings() {
             const thinkingLevel = model.thinkingLevels?.includes(current.thinkingLevel)
                 ? current.thinkingLevel
                 : (model.thinkingLevels?.[0] ?? current.thinkingLevel);
+            const sameModel = current.model === model.id;
             return {
                 ...current,
                 model: model.id,
                 contextWindow,
                 contextWindowLimit,
-                maxTokens: Math.min(model.maxTokens ?? current.maxTokens, contextWindow),
+                maxTokens: snapMaxOutput(Math.min(model.maxTokens ?? current.maxTokens, contextWindow), contextWindow),
                 thinkingLevel,
                 thinkingLevels: model.thinkingLevels,
+                input: model.input ?? (sameModel ? current.input : undefined),
+                reasoning: model.reasoning ?? (sameModel ? current.reasoning : undefined),
             };
         });
     }
@@ -251,6 +292,9 @@ export function ModelSettings() {
         draft?.contextWindowLimit ??
         draft?.contextWindow ??
         1;
+    const maxOutputValues = maxOutputPresets(draft?.contextWindow ?? 0);
+    const maxOutputValue = snapMaxOutput(draft?.maxTokens ?? 0, draft?.contextWindow ?? 0);
+    const maxOutputIndex = Math.max(0, maxOutputValues.indexOf(maxOutputValue));
     const update = <K extends keyof ModelDraft>(key: K, value: ModelDraft[K]) => {
         setSaved(false);
         if (key === 'protocol' || key === 'baseurl' || key === 'apiKey') {
@@ -263,6 +307,8 @@ export function ModelSettings() {
             if (key === 'model') {
                 next.thinkingLevels = undefined;
                 next.contextWindowLimit = undefined;
+                next.input = undefined;
+                next.reasoning = undefined;
             }
             return next;
         });
@@ -275,7 +321,7 @@ export function ModelSettings() {
                 ? {
                       ...current,
                       contextWindow: nextContextWindow,
-                      maxTokens: Math.min(current.maxTokens, nextContextWindow),
+                      maxTokens: snapMaxOutput(Math.min(current.maxTokens, nextContextWindow), nextContextWindow),
                   }
                 : current,
         );
@@ -369,7 +415,7 @@ export function ModelSettings() {
                                 <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('common.modelConnectionDetail')}</p>
                             </header>
                             <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2">
-                                <Field label={t('common.modelName')}>
+                                <Field label={t('common.modelName')} className="sm:col-span-2">
                                     <ProfileInput
                                         aria-label={t('common.modelName')}
                                         value={draft.name}
@@ -378,17 +424,10 @@ export function ModelSettings() {
                                         required
                                     />
                                 </Field>
-                                <Field label={t('common.modelId')}>
-                                    <ProfileInput
-                                        aria-label={t('common.modelId')}
-                                        value={draft.modelId}
-                                        onChange={(value) => update('modelId', value)}
-                                        readOnly={!newProfile}
-                                        required
-                                    />
-                                </Field>
                                 <Field label={t('common.protocol')}>
-                                    <Select value={draft.protocol} onValueChange={(value) => update('protocol', value as TurnProtocol)} animated={false}>
+                                    <Select
+                                        value={draft.protocol}
+                                        onValueChange={(value) => update('protocol', value as TurnProtocol)}>
                                         <SelectTrigger className="h-10 w-full rounded-xl border-[#dadce0] bg-white px-3 py-0 text-sm shadow-sm hover:border-[#dadce0] hover:bg-[#f8f9fa] focus-visible:ring-2 focus-visible:ring-foreground/15">
                                             <span className="sr-only">{t('common.protocol')}: </span>
                                             <span className="min-w-0 truncate">{draft.protocol}</span>
@@ -411,49 +450,6 @@ export function ModelSettings() {
                                         placeholder="https://api.example.com/v1"
                                     />
                                 </Field>
-                                <Field label={t('common.modelIdentifier')} className="sm:col-span-2">
-                                    <ProfileInput
-                                        aria-label={t('common.modelIdentifier')}
-                                        value={draft.model}
-                                        onChange={(value) => update('model', value)}
-                                        maxLength={200}
-                                        required
-                                    />
-                                </Field>
-                                {discoveredModels.length > 1 ? (
-                                    <div className="sm:col-span-2">
-                                        <Select
-                                            value={discoveredModels.find(({ id }) => id === draft.model)?.id}
-                                            disabled={saving || discovering}
-                                            animated={false}
-                                            onValueChange={(value) => {
-                                                const model = discoveredModels.find(({ id }) => id === value);
-                                                if (model) applyDiscoveredModel(model);
-                                            }}>
-                                            <SelectTrigger className="h-10 w-full rounded-xl border-[#dadce0] bg-[#f8f9fa] px-3 py-0 text-sm shadow-sm hover:border-[#c5c9cc] hover:bg-[#f1f3f4] focus-visible:ring-2 focus-visible:ring-foreground/15">
-                                                <span className="flex min-w-0 items-center gap-2">
-                                                    <span className="sr-only">{t('common.discoveredModels')}: </span>
-                                                    <Bot aria-hidden="true" className="size-4 shrink-0 text-[#5f6368]" />
-                                                    <span className="min-w-0 truncate text-left">
-                                                        {t('common.selectDiscoveredModel', { count: discoveredModels.length })}
-                                                    </span>
-                                                </span>
-                                            </SelectTrigger>
-                                            <SelectContent className="max-h-64 overflow-y-auto shadow-lg">
-                                                {discoveredModels.map((model) => (
-                                                    <SelectItem key={model.id} value={model.id}>
-                                                        <span className="flex min-w-0 flex-col items-start">
-                                                            <span className="max-w-full truncate text-foreground">{model.name}</span>
-                                                            <span className="max-w-full truncate text-xs text-muted-foreground">
-                                                                {model.id}
-                                                            </span>
-                                                        </span>
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                ) : null}
                                 <Field
                                     label={t('common.apiKey')}
                                     detail={
@@ -488,7 +484,57 @@ export function ModelSettings() {
                                         ) : null}
                                     </div>
                                 </Field>
-                                <div className="flex min-w-0 flex-wrap items-center gap-3 sm:col-span-2">
+                                <Field label={t('common.modelIdentifier')} className="sm:col-span-2">
+                                    <ProfileInput
+                                        aria-label={t('common.modelIdentifier')}
+                                        value={draft.model}
+                                        onChange={(value) => update('model', value)}
+                                        maxLength={200}
+                                        required
+                                    />
+                                </Field>
+                                {discoveredModels.length > 1 ? (
+                                    <div className="sm:col-span-2">
+                                        <div className="mb-1.5 flex min-h-4 items-center justify-between gap-2 text-xs font-600 text-[#3c4043]">
+                                            <span>{t('common.discoveredModels')}</span>
+                                            <span
+                                                className="shrink-0 text-[11px] font-400 text-muted-foreground"
+                                                role="status"
+                                                aria-live="polite">
+                                                {t('common.discoveredModelsCount', { count: discoveredModels.length })}
+                                            </span>
+                                        </div>
+                                        <div
+                                            role="radiogroup"
+                                            aria-label={t('common.discoveredModels')}
+                                            className="flex max-h-40 flex-wrap gap-2 overflow-y-auto rounded-xl border border-[#e3e5e7] bg-[#f8f9fa] p-2">
+                                            {discoveredModels.map((model) => {
+                                                const selected = model.id === draft.model;
+                                                return (
+                                                    <button
+                                                        key={model.id}
+                                                        type="button"
+                                                        role="radio"
+                                                        aria-checked={selected}
+                                                        title={model.id}
+                                                        disabled={saving || discovering}
+                                                        onClick={() => {
+                                                            if (!selected) applyDiscoveredModel(model);
+                                                        }}
+                                                        className={`inline-flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 rounded-full border px-3 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                                                            selected
+                                                                ? 'border-primary bg-primary text-primary-foreground'
+                                                                : 'border-[#dadce0] bg-white text-foreground hover:bg-[#f1f3f4]'
+                                                        }`}>
+                                                        {selected ? <Check aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+                                                        <span className="min-w-0 truncate">{model.name}</span>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                ) : null}
+                                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:col-span-2">
                                     <Button
                                         variant="outline"
                                         size="sm"
@@ -497,7 +543,7 @@ export function ModelSettings() {
                                         disabled={
                                             discovering || saving || !draft.baseurl || (!draft.apiKey && !selectedProfile?.apiKeyConfigured)
                                         }
-                                        className="h-9 rounded-lg border-[#dadce0] px-3 text-sm shadow-sm hover:bg-[#f8f9fa]">
+                                        className="h-10 shrink-0 rounded-xl border-[#dadce0] px-3 text-sm shadow-sm hover:bg-[#f8f9fa]">
                                         {discovering ? (
                                             <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
                                         ) : (
@@ -505,11 +551,6 @@ export function ModelSettings() {
                                         )}
                                         {discovering ? t('common.discoveringModels') : t('common.discoverModels')}
                                     </Button>
-                                    {discoveredModels.length > 0 ? (
-                                        <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
-                                            {t('common.discoveredModelsCount', { count: discoveredModels.length })}
-                                        </span>
-                                    ) : null}
                                     {discoveryError ? (
                                         <p className="basis-full text-sm text-destructive" role="alert">
                                             {discoveryError}
@@ -547,8 +588,7 @@ export function ModelSettings() {
                                     ) : (
                                         <Select
                                             value={draft.thinkingLevel}
-                                            onValueChange={(value) => update('thinkingLevel', value as ThinkingLevel)}
-                                            animated={false}>
+                                            onValueChange={(value) => update('thinkingLevel', value as ThinkingLevel)}>
                                             <SelectTrigger className="h-10 w-full rounded-xl border-[#dadce0] bg-white px-3 py-0 text-sm shadow-sm hover:border-[#dadce0] hover:bg-[#f8f9fa] focus-visible:ring-2 focus-visible:ring-foreground/15">
                                                 <span className="sr-only">{t('common.thinkingLevel')}: </span>
                                                 <ThinkingLevelLabel level={draft.thinkingLevel}>
@@ -567,26 +607,95 @@ export function ModelSettings() {
                                         </Select>
                                     )}
                                 </Field>
-                                <div className="sm:col-span-2">
+                                <Field
+                                    label={t('common.inputModality')}
+                                    detail={draft.input ? undefined : t('common.capabilityAuto')}>
+                                    <Select
+                                        value={draft.input?.includes('image') ? 'text+image' : draft.input ? 'text' : 'auto'}
+                                        onValueChange={(value) =>
+                                            update(
+                                                'input',
+                                                value === 'auto' ? undefined : value === 'text' ? ['text'] : ['text', 'image'],
+                                            )
+                                        }>
+                                        <SelectTrigger className="h-10 w-full rounded-xl border-[#dadce0] bg-white px-3 py-0 text-sm shadow-sm hover:border-[#dadce0] hover:bg-[#f8f9fa] focus-visible:ring-2 focus-visible:ring-foreground/15">
+                                            <span className="sr-only">{t('common.inputModality')}: </span>
+                                            <span className="min-w-0 truncate">
+                                                {t(
+                                                    draft.input?.includes('image')
+                                                        ? 'common.inputTextImage'
+                                                        : draft.input
+                                                          ? 'common.inputText'
+                                                          : 'common.capabilityAuto',
+                                                )}
+                                            </span>
+                                        </SelectTrigger>
+                                        <SelectContent className="shadow-lg">
+                                            <SelectItem value="auto">{t('common.capabilityAuto')}</SelectItem>
+                                            <SelectItem value="text">{t('common.inputText')}</SelectItem>
+                                            <SelectItem value="text+image">{t('common.inputTextImage')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </Field>
+                                <Field
+                                    label={t('common.reasoningSupport')}
+                                    detail={draft.reasoning === undefined ? t('common.capabilityAuto') : undefined}>
+                                    <Select
+                                        value={
+                                            draft.reasoning === undefined ? 'auto' : draft.reasoning ? 'supported' : 'unsupported'
+                                        }
+                                        onValueChange={(value) =>
+                                            update('reasoning', value === 'auto' ? undefined : value === 'supported')
+                                        }>
+                                        <SelectTrigger className="h-10 w-full rounded-xl border-[#dadce0] bg-white px-3 py-0 text-sm shadow-sm hover:border-[#dadce0] hover:bg-[#f8f9fa] focus-visible:ring-2 focus-visible:ring-foreground/15">
+                                            <span className="sr-only">{t('common.reasoningSupport')}: </span>
+                                            <span className="min-w-0 truncate">
+                                                {t(
+                                                    draft.reasoning === undefined
+                                                        ? 'common.capabilityAuto'
+                                                        : draft.reasoning
+                                                          ? 'common.reasoningSupported'
+                                                          : 'common.reasoningUnsupported',
+                                                )}
+                                            </span>
+                                        </SelectTrigger>
+                                        <SelectContent className="shadow-lg">
+                                            <SelectItem value="auto">{t('common.capabilityAuto')}</SelectItem>
+                                            <SelectItem value="supported">{t('common.reasoningSupported')}</SelectItem>
+                                            <SelectItem value="unsupported">{t('common.reasoningUnsupported')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </Field>
+                                <div className="space-y-2 sm:col-span-2">
+                                    <SliderHeader label={t('common.contextWindow')} value={formatContextWindow(draft.contextWindow)} />
                                     <ContextWindowSlider
                                         ariaLabel={t('common.contextWindow')}
                                         value={draft.contextWindow}
                                         min={Math.min(contextWindowFloor, contextWindowLimit)}
                                         max={contextWindowLimit}
+                                        presets={contextWindowPresets}
+                                        formatValueText={formatContextWindow}
                                         onValueChange={updateContextWindow}
                                     />
                                 </div>
-                                <Field label={t('common.maxTokens')}>
-                                    <ProfileInput
-                                        aria-label={t('common.maxTokens')}
-                                        type="number"
-                                        min={1}
+                                <div className="space-y-2 sm:col-span-2">
+                                    <SliderHeader label={t('common.maxTokens')} value={formatMaxTokens(maxOutputValue)} />
+                                    <RangeSlider
+                                        value={maxOutputIndex}
+                                        min={0}
+                                        max={Math.max(0, maxOutputValues.length - 1)}
                                         step={1}
-                                        value={String(draft.maxTokens)}
-                                        onChange={(value) => update('maxTokens', Number(value))}
-                                        required
+                                        showTicks
+                                        disabled={saving}
+                                        aria-label={t('common.maxTokens')}
+                                        formatValueText={(index) => formatMaxTokens(maxOutputValues[index] ?? draft.maxTokens)}
+                                        onValueChange={(index) => {
+                                            const next = maxOutputValues[index];
+                                            if (next !== undefined && next !== draft.maxTokens) update('maxTokens', next);
+                                        }}
                                     />
-                                </Field>
+                                    <p className="text-xs leading-5 text-muted-foreground">{t('common.maxTokensPresetHint')}</p>
+                                </div>
                             </div>
                         </section>
 
@@ -639,140 +748,11 @@ function ProfileInput(props: InputProps) {
     );
 }
 
-function ContextWindowSlider({
-    ariaLabel,
-    value,
-    min,
-    max,
-    onValueChange,
-}: {
-    ariaLabel: string;
-    value: number;
-    min: number;
-    max: number;
-    onValueChange: (value: number) => void;
-}) {
-    const trackRef = useRef<HTMLDivElement>(null);
-    const sliderRef = useRef<HTMLButtonElement>(null);
-    const drag = useRef<{ id: number; left: number; offset: number; x: number } | null>(null);
-    const [width, setWidth] = useState(292);
-    const handleStart = 8;
-    const handleEnd = Math.max(handleStart, width - 12);
-    const safeMax = Math.max(min, max);
-    const range = safeMax - min;
-    const current = Math.min(safeMax, Math.max(min, value));
-    const percent = range > 0 ? (current - min) / range : 0;
-    const handleX = handleStart + percent * (handleEnd - handleStart);
-    const markers = range > 0 ? contextWindowPresets.filter((preset) => preset >= min && preset <= max) : [];
-
-    useLayoutEffect(() => {
-        const track = trackRef.current;
-        if (!track) return;
-        const measure = () => {
-            const next = track.getBoundingClientRect().width;
-            if (next > 0) setWidth(next);
-        };
-        measure();
-        const observer = new ResizeObserver(measure);
-        observer.observe(track);
-        return () => observer.disconnect();
-    }, []);
-
-    const valueAt = (x: number) => {
-        if (range <= 0) return min;
-        const raw = min + ((x - handleStart) / (handleEnd - handleStart)) * range;
-        return Math.min(safeMax, Math.max(min, Math.round(raw / 1_000) * 1_000));
-    };
-
-    const finishDrag = (event: ReactPointerEvent<HTMLDivElement>, commit: boolean) => {
-        const active = drag.current;
-        if (!active || active.id !== event.pointerId) return;
-        drag.current = null;
-        if (commit) {
-            const x = event.type === 'pointerup' ? event.clientX - active.left - active.offset : active.x;
-            onValueChange(valueAt(Math.min(handleEnd, Math.max(handleStart, x))));
-        }
-        releasePointer(event.currentTarget, event.pointerId);
-    };
-
+function SliderHeader({ label, value }: { label: string; value: string }) {
     return (
-        <div
-            ref={trackRef}
-            onPointerDown={(event) => {
-                if (event.button !== 0 || drag.current || range <= 0) return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                const pointerX = event.clientX - rect.left;
-                const offset = Math.abs(pointerX - handleX) <= 12 ? pointerX - handleX : 0;
-                drag.current = { id: event.pointerId, left: rect.left, offset, x: handleX };
-                event.preventDefault();
-                capturePointer(event.currentTarget, event.pointerId);
-                sliderRef.current?.focus({ preventScroll: true });
-                const x = Math.min(handleEnd, Math.max(handleStart, pointerX - offset));
-                drag.current.x = x;
-                onValueChange(valueAt(x));
-            }}
-            onPointerMove={(event) => {
-                const active = drag.current;
-                if (!active || active.id !== event.pointerId) return;
-                const x = Math.min(handleEnd, Math.max(handleStart, event.clientX - active.left - active.offset));
-                active.x = x;
-                onValueChange(valueAt(x));
-            }}
-            onPointerUp={(event) => finishDrag(event, true)}
-            onPointerCancel={(event) => finishDrag(event, true)}
-            onLostPointerCapture={(event) => finishDrag(event, true)}
-            className={`relative h-10 w-full touch-none select-none overflow-hidden rounded-lg bg-muted ${TOUCH_GESTURE_CLASS} ${range <= 0 ? 'cursor-not-allowed opacity-60' : 'cursor-grab active:cursor-grabbing'}`}>
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-[2px] inset-y-0 overflow-hidden rounded-lg">
-                <div className="absolute inset-y-0 left-0 rounded-lg bg-foreground/15" style={{ width: handleX + 2 }} />
-            </div>
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 text-foreground">
-                <span className="absolute left-5 top-1/2 max-w-[40%] -translate-y-1/2 truncate text-sm font-medium leading-5">
-                    {ariaLabel}
-                </span>
-                <span className="absolute right-5 top-1/2 max-w-[40%] -translate-y-1/2 truncate text-[13px] font-semibold leading-[18px] tabular-nums">
-                    {formatContextWindow(current)}
-                </span>
-                <span className="absolute inset-y-0" style={{ left: handleStart, right: width - handleEnd }}>
-                    {markers.map((preset) => (
-                        <span
-                            key={preset}
-                            className="absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/25"
-                            style={{ left: `${((preset - min) / (safeMax - min)) * 100}%` }}
-                        />
-                    ))}
-                </span>
-            </div>
-            <span aria-hidden="true" className="pointer-events-none absolute top-2 h-6 w-1 -translate-x-1/2 rounded-full bg-foreground" style={{ left: handleX }} />
-            <button
-                ref={sliderRef}
-                type="button"
-                role="slider"
-                tabIndex={range > 0 ? 0 : -1}
-                aria-label={ariaLabel}
-                aria-valuemin={min}
-                aria-valuemax={safeMax}
-                aria-valuenow={current}
-                aria-valuetext={formatContextWindow(current)}
-                aria-disabled={range <= 0 || undefined}
-                onKeyDown={(event) => {
-                    if (range <= 0) return;
-                    const next = {
-                        ArrowRight: current + 1_000,
-                        ArrowUp: current + 1_000,
-                        ArrowLeft: current - 1_000,
-                        ArrowDown: current - 1_000,
-                        PageUp: current + 10_000,
-                        PageDown: current - 10_000,
-                        Home: min,
-                        End: safeMax,
-                    }[event.key];
-                    if (next !== undefined) {
-                        event.preventDefault();
-                        onValueChange(Math.min(safeMax, Math.max(min, next)));
-                    }
-                }}
-                className="absolute inset-0 cursor-inherit rounded-lg border-0 outline-none focus-visible:ring-2 focus-visible:ring-foreground/25"
-            />
+        <div className="flex min-h-4 items-center justify-between gap-2 text-xs font-600 text-[#3c4043]">
+            <span className="min-w-0 truncate">{label}</span>
+            <span className="shrink-0 text-[13px] font-600 tabular-nums text-foreground">{value}</span>
         </div>
     );
 }

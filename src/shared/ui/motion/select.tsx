@@ -126,7 +126,7 @@ export function Select({
     open: openProp,
     defaultOpen = false,
     onOpenChange,
-    animated = true,
+    animated = 'pop',
     disabled = false,
     className,
     children,

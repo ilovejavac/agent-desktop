@@ -294,7 +294,7 @@ export function PromptInput({
                         <span className="truncate">{currentModel?.label ?? t('beui.promptInput.chooseModel')}</span>
                     </span>
                 ) : models.length > 1 ? (
-                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} animated="pop" className="min-w-0">
+                    <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading} className="min-w-0">
                         <SelectTrigger className="h-8 w-auto max-w-52 rounded-xl border-0 bg-transparent px-2 py-0 text-xs hover:bg-muted focus-visible:ring-2">
                             <span className="flex min-w-0 items-center gap-1.5">
                                 {currentModel?.icon ? (

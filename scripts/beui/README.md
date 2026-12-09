@@ -4,7 +4,7 @@ beUI 组件的安装与更新都在这套脚本里。
 一句话概括： **beUI 没有 npm 包，唯一的安装形态就是把 registry 的源码写进仓库**，
 所以这里用脚本代替 shadcn CLI 做这件事（CLI 要求 Tailwind + `components.json`，本项目是 UnoCSS）。
 
-2026-11-18 已按 `--all` 安装官方公开 registry 的全部 **159 个 item**（121 个 component、38 个 block），
+2026-12-09 已按 `--all` 同步官方公开 registry 的全部 **238 个 item**，
 包含 motion、agents、charts。安装器自动下载源码，不需要逐个手工复制。
 后续更新全量组件和校验都要带 `--all`；裸跑安装命令会恢复精简清单并清理清单外的未修改文件。
 Pro 授权组件不属于这个公开 registry。
@@ -16,7 +16,7 @@ bun run beui:list                              # 列出最新 registry 全部 it
 bun run beui:install                           # 安装/更新默认清单 CORE_ITEMS（不在表里的会被删掉）
 bun run beui:install -- --add dock,chat-app    # 默认清单 + 指定 item
 bun run beui:install -- --only message,dock    # 只要这些
-bun run beui:install -- --all                  # 安装/更新全部公开 item（当前 159 个）
+bun run beui:install -- --all                  # 安装/更新全部公开 item（当前 238 个）
 bun run beui:check -- --all                    # 校验全量组件：本地改动 / 上游更新 / 文件缺失
 bun run beui:install -- --force                # 覆盖本地改动与 local-overrides
 ```
@@ -27,8 +27,8 @@ bun run beui:install -- --force                # 覆盖本地改动与 local-ove
 * **清单与哈希**：`scripts/beui/manifest.json` 记录每个 item 的上游 hash 与每个落盘文件的 hash。
   `beui:check` 靠它分辨「本地手改」与「上游更新」。
 * **受保护文件**：`scripts/beui/local-overrides.json` 里列出的路径不会被脚本写入。
-* **运行依赖**：本次全量安装补充了 `@floating-ui/dom`；脚本不会自动安装 npm 依赖，后续新增组件时仍需核对 registry 的
-  `dependencies`。
+* **运行依赖**：脚本不会自动安装 npm 依赖，后续新增组件时仍需核对 registry 的 `dependencies`。
+  当前全量组件额外用到 `@floating-ui/dom` 与 `uqr`。
 * **语言库类型**：新增组件使用 ES2023 的 `findLast` / `findLastIndex` 与 `Intl.NumberFormat.roundingMode`，
   因此 `tsconfig.json` 的 `lib` 使用 ES2023（保留已有 ES2024.Promise），不改变编译 target。
 

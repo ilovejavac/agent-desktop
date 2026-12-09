@@ -50,6 +50,7 @@ test('model discovery uses each protocol endpoint and returns upstream capabilit
                           context_length: 64000,
                           max_completion_tokens: 4096,
                           reasoning_effort_levels: ['low', 'high'],
+                          capabilities: { image_input: true, reasoning: true },
                       },
             ],
         });
@@ -78,9 +79,45 @@ test('model discovery uses each protocol endpoint and returns upstream capabilit
                     contextWindow: 64000,
                     maxTokens: 4096,
                     thinkingLevels: ['low', 'high'],
+                    input: ['text', 'image'],
+                    reasoning: true,
                 });
             }
         }
+    } finally {
+        globalThis.fetch = previousFetch;
+    }
+});
+
+test('model discovery reads OpenRouter-style modality and reasoning metadata', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+        Response.json({
+            data: [
+                {
+                    id: 'group/deepseek',
+                    architecture: { input_modalities: ['text', 'image'] },
+                    supported_parameters: ['tools', 'reasoning'],
+                },
+                {
+                    id: 'group/plain',
+                    architecture: { input_modalities: ['text'] },
+                    supported_parameters: ['tools'],
+                },
+                { id: 'group/unknown' },
+            ],
+        })) as unknown as typeof fetch;
+    try {
+        const result = await model.discover({
+            protocol: 'openai-responses',
+            baseurl: 'https://gateway.example.com/v1',
+            apiKey: 'test-secret',
+        });
+        expect(result.find(({ id }) => id === 'group/deepseek')).toMatchObject({ input: ['text', 'image'], reasoning: true });
+        expect(result.find(({ id }) => id === 'group/plain')).toMatchObject({ input: ['text'] });
+        expect(result.find(({ id }) => id === 'group/plain')).not.toHaveProperty('reasoning');
+        expect(result.find(({ id }) => id === 'group/unknown')).not.toHaveProperty('input');
+        expect(result.find(({ id }) => id === 'group/unknown')).not.toHaveProperty('reasoning');
     } finally {
         globalThis.fetch = previousFetch;
     }
@@ -107,12 +144,15 @@ test('model profiles persist secrets privately and expose only model selection m
             contextWindowLimit: 1000000,
             maxTokens: 8192,
             thinkingLevel: 'high',
+            input: ['text'],
+            reasoning: false,
             cwd: process.cwd(),
             apiKey: 'first-secret',
         });
         const profile = second.profiles[0];
         expect(profile.apiKeyConfigured).toBe(true);
         expect(profile.contextWindowLimit).toBe(1000000);
+        expect(profile).toMatchObject({ input: ['text'], reasoning: false });
         expect(profile).not.toHaveProperty('apiKey');
         expect(second.defaultModelId).toBe(profile.modelId);
         expect(second.selection?.modelId).toBe(profile.modelId);
@@ -121,6 +161,8 @@ test('model profiles persist secrets privately and expose only model selection m
             name: profile.name,
             thinkingLevel: profile.thinkingLevel,
             contextWindow: profile.contextWindow,
+            input: ['text'],
+            reasoning: false,
         });
 
         const reducedContext = model.save({
@@ -136,6 +178,8 @@ test('model profiles persist secrets privately and expose only model selection m
             cwd: profile.cwd,
         });
         expect(reducedContext.profiles[0]).toMatchObject({ contextWindow: 512000, contextWindowLimit: 1000000 });
+        expect(reducedContext.profiles[0]).not.toHaveProperty('input');
+        expect(reducedContext.profiles[0]).not.toHaveProperty('reasoning');
 
         const third = model.save({
             modelId: 'alternate',
@@ -147,6 +191,8 @@ test('model profiles persist secrets privately and expose only model selection m
             contextWindowLimit: 64000,
             maxTokens: 8000,
             thinkingLevel: 'medium',
+            input: ['text', 'image'],
+            reasoning: true,
             cwd: profile.cwd,
             apiKey: 'test-secret',
         });
@@ -161,8 +207,10 @@ test('model profiles persist secrets privately and expose only model selection m
         const chooser = model.chooser();
         expect(Object.keys(chooser.choices.find(({ modelId }) => modelId === 'alternate')!).sort()).toEqual([
             'contextWindow',
+            'input',
             'modelId',
             'name',
+            'reasoning',
             'thinkingLevel',
         ]);
         expect(JSON.stringify(chooser)).not.toContain('api.example.com');

@@ -9,7 +9,7 @@
  *   bun run beui:install                     # 安装/更新下面的 CORE_ITEMS（不在表里的会被删掉）
  *   bun run beui:install -- --add dock,marquee,chat-app    # CORE + 指定 item
  *   bun run beui:install -- --only message,dock            # 只要这些（其余删掉）
- *   bun run beui:install -- --all            # registry 里每一个 item（124 个，会很吵）
+ *   bun run beui:install -- --all            # registry 里每一个 item（238 个，会很吵）
  *   bun run beui:install -- --list           # 列出 registry 全部 item 与分组
  *   bun run beui:check                       # 只校验：本地文件有没有被手改 / 上游有没有变
  *   bun run beui:install -- --force          # 覆盖本地改动与 local-overrides

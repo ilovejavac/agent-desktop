@@ -5,12 +5,13 @@ import type {
     ModelChooser,
     ModelDiscoveryInput,
     DiscoveredModel,
+    ModelInputModality,
     ModelProfile,
     ModelProfileInput,
     ModelProfileView,
     ModelSelection,
 } from './model.model.ts';
-import { isThinkingLevel, TURN_PROTOCOLS } from './model.model.ts';
+import { isModelInputModality, isThinkingLevel, TURN_PROTOCOLS } from './model.model.ts';
 import {
     ensureModelStorage,
     getDefaultModelId,
@@ -46,6 +47,9 @@ function normalizedProfile(input: ModelProfileInput, previous?: ModelProfile): M
               ),
           )
         : undefined;
+    const inputModalities = normalizeProfileInput(input.input);
+    const reasoning = input.reasoning === undefined ? undefined : input.reasoning;
+    if (reasoning !== undefined && typeof reasoning !== 'boolean') throw new Error('无效的推理支持标记');
     if (!Number.isSafeInteger(input.contextWindow) || input.contextWindow < 1) throw new Error('上下文长度必须是正整数');
     const contextWindowLimit = input.contextWindowLimit ?? previous?.contextWindowLimit ?? input.contextWindow;
     if (!Number.isSafeInteger(contextWindowLimit) || contextWindowLimit < input.contextWindow) {
@@ -76,6 +80,8 @@ function normalizedProfile(input: ModelProfileInput, previous?: ModelProfile): M
         maxTokens: input.maxTokens,
         thinkingLevel: input.thinkingLevel,
         ...(thinkingLevels ? { thinkingLevels } : {}),
+        ...(inputModalities ? { input: inputModalities } : {}),
+        ...(reasoning !== undefined ? { reasoning } : {}),
         cwd,
         apiKey,
     };
@@ -90,12 +96,14 @@ function views(): { profiles: ModelProfileView[]; choices: ModelChoice[] } {
             apiKeyConfigured: !!apiKey,
             isDefault: profile.modelId === defaultModelId,
         })),
-        choices: profiles.map(({ modelId, name, thinkingLevel, contextWindow, thinkingLevels }) => ({
+        choices: profiles.map(({ modelId, name, thinkingLevel, contextWindow, thinkingLevels, input, reasoning }) => ({
             modelId,
             name,
             thinkingLevel,
             contextWindow,
             ...(thinkingLevels ? { thinkingLevels } : {}),
+            ...(input ? { input } : {}),
+            ...(reasoning !== undefined ? { reasoning } : {}),
         })),
     };
 }
@@ -133,6 +141,71 @@ function normalizeThinkingLevels(value: unknown): ModelProfile['thinkingLevels']
     return levels.length ? Array.from(new Set(levels)) : undefined;
 }
 
+function normalizeProfileInput(value: unknown): ModelInputModality[] | undefined {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) throw new Error('无效的输入模态');
+    const modalities = new Set<ModelInputModality>();
+    for (const item of value) {
+        if (!isModelInputModality(item)) throw new Error('无效的输入模态');
+        modalities.add(item);
+    }
+    if (modalities.size === 0) return undefined;
+    return modalities.has('image') ? ['text', 'image'] : ['text'];
+}
+
+function booleanField(record: Record<string, unknown>, keys: string[]): boolean | undefined {
+    for (const key of keys) {
+        const value = record[key];
+        if (typeof value === 'boolean') return value;
+    }
+    return undefined;
+}
+
+function discoveredModalities(value: unknown): ModelInputModality[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const modalities = new Set<ModelInputModality>();
+    for (const entry of value) {
+        if (typeof entry !== 'string') continue;
+        const normalized = entry.trim().toLowerCase();
+        if (normalized === 'text') modalities.add('text');
+        else if (normalized === 'image' || normalized === 'vision' || normalized === 'image_url' || normalized === 'input_image') {
+            modalities.add('image');
+        }
+    }
+    if (!modalities.size) return undefined;
+    return modalities.has('image') ? ['text', 'image'] : ['text'];
+}
+
+function discoveredInput(item: Record<string, unknown>, metadata: Record<string, unknown>): ModelInputModality[] | undefined {
+    const architecture = objectValue(item.architecture);
+    const declared = discoveredModalities(
+        item.input ??
+            item.input_modalities ??
+            item.inputModalities ??
+            item.modalities ??
+            metadata.modalities ??
+            architecture?.input_modalities ??
+            architecture?.modalities,
+    );
+    if (declared) return declared;
+    const supportsImage =
+        booleanField(item, ['supports_image_input', 'image_input', 'vision']) ??
+        booleanField(metadata, ['supports_image_input', 'image_input', 'vision']);
+    if (supportsImage === undefined) return undefined;
+    return supportsImage ? ['text', 'image'] : ['text'];
+}
+
+function discoveredReasoning(item: Record<string, unknown>, metadata: Record<string, unknown>): boolean | undefined {
+    const direct =
+        booleanField(item, ['reasoning', 'supports_reasoning', 'reasoning_supported']) ??
+        booleanField(metadata, ['reasoning', 'supports_reasoning', 'reasoning_supported']);
+    if (direct !== undefined) return direct;
+    if (objectValue(item.reasoning) || objectValue(metadata.reasoning)) return true;
+    const parameters = item.supported_parameters ?? metadata.supported_parameters;
+    if (Array.isArray(parameters) && parameters.some((entry) => typeof entry === 'string' && /reasoning/i.test(entry))) return true;
+    return undefined;
+}
+
 function discoveredModel(value: unknown): DiscoveredModel | undefined {
     const item = objectValue(value);
     if (!item) return undefined;
@@ -161,6 +234,8 @@ function discoveredModel(value: unknown): DiscoveredModel | undefined {
     const levels = normalizeThinkingLevels(
         item.thinking_levels ?? item.thinkingLevels ?? item.reasoning_levels ?? item.reasoningLevels ?? item.reasoning_effort_levels,
     );
+    const input = discoveredInput(item, metadata);
+    const reasoning = discoveredReasoning(item, metadata);
     const name = item.display_name ?? item.displayName ?? item.name;
     return {
         id,
@@ -168,6 +243,8 @@ function discoveredModel(value: unknown): DiscoveredModel | undefined {
         ...(contextWindow ? { contextWindow } : {}),
         ...(maxTokens ? { maxTokens } : {}),
         ...(levels ? { thinkingLevels: levels } : {}),
+        ...(input ? { input } : {}),
+        ...(reasoning !== undefined ? { reasoning } : {}),
     };
 }
 

@@ -3,13 +3,16 @@
 // 相对上游的改写：
 //   - 去掉 Next.js 专用的 "use client" 指令（Rollup 会为它发 "Module level directives" 警告）
 //   - import 补显式 .ts/.tsx 后缀，并把 @/components/** 改写到本仓库的 src/shared/ui/**
-import { createContext, useContext } from 'react';
-import type { useDateRangePickerController } from '@/shared/ui/motion/date-range-picker/use-date-range-picker.ts';
+import { createContext, useContext } from "react";
+import type { useDateRangePickerController } from "@/shared/ui/motion/date-range-picker/use-date-range-picker.ts";
 
-type DateRangePickerContextValue = ReturnType<typeof useDateRangePickerController>;
-export const DateRangePickerContext = createContext<DateRangePickerContextValue | null>(null);
+type DateRangePickerContextValue = ReturnType<
+  typeof useDateRangePickerController
+>;
+export const DateRangePickerContext =
+  createContext<DateRangePickerContextValue | null>(null);
 export function useDateRangePickerContext(part: string) {
-    const context = useContext(DateRangePickerContext);
-    if (!context) throw new Error(`${part} must be used within DateRangePicker`);
-    return context;
+  const context = useContext(DateRangePickerContext);
+  if (!context) throw new Error(`${part} must be used within DateRangePicker`);
+  return context;
 }
